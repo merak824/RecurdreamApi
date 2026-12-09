@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestOpenAIRequestBodyMayContainEmptyBase64DataURI(t *testing.T) {
@@ -298,6 +299,14 @@ func TestCanonicalRequestedReasoningEffortWithFields(t *testing.T) {
 	// Duplicate parent keys in explicitRequestedReasoningEffortFromBody match gjson.GetBytes.
 	require.Equal(t, "high", explicitRequestedReasoningEffortFromBody([]byte(`{"reasoning":{},"reasoning":{"effort":"high"}}`)))
 	require.Equal(t, "xhigh", explicitRequestedReasoningEffortFromBody([]byte(`{"output_config":{},"output_config":{"effort":"xhigh"}}`)))
+}
+
+func TestExtractOpenAIReasoningEffortFromViewConfigurationUpdate(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"medium"},"input":[{"type":"configuration_update","reasoning":{"effort":"low"}},{"type":"configuration_update","reasoning":{"effort":"high"}},{"type":"configuration_update","text":{"verbosity":"low"}}]}`)
+	got := extractOpenAIReasoningEffortFromView(newOpenAIRequestView(body), "gpt-6.1-sol")
+	require.NotNil(t, got)
+	require.Equal(t, "high", *got)
+	require.Equal(t, "medium", gjson.GetBytes(body, "reasoning.effort").String())
 }
 
 func TestNormalizeOpenAIResponsesLegacyIngressValidatedNonObjectRoot(t *testing.T) {

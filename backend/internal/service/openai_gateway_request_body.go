@@ -2177,7 +2177,10 @@ func isOpenAICodexModel(model string) bool {
 }
 
 func extractOpenAIReasoningEffortFromView(view openAIRequestView, modelCandidates ...string) *string {
-	reasoningEffort := view.ReasoningEffort
+	reasoningEffort := latestResponsesInputEffort(view.body)
+	if reasoningEffort == "" {
+		reasoningEffort = view.ReasoningEffort
+	}
 	if reasoningEffort == "" {
 		reasoningEffort = view.ReasoningEffortTop
 	}

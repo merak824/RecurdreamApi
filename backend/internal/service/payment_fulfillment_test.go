@@ -1344,7 +1344,7 @@ func TestPaymentNotificationRecoversOrderPaidLongAfterExpiry(t *testing.T) {
 		credited += amount
 		return nil
 	}
-	redeemService := NewRedeemService(&paymentFulfillmentRedeemRepo{}, userRepo, nil, &paymentFulfillmentRedeemCacheStub{}, nil, client, nil, nil)
+	redeemService := NewRedeemService(&paymentFulfillmentRedeemRepo{}, userRepo, nil, &paymentFulfillmentRedeemCacheStub{}, nil, client, nil)
 	svc := &PaymentService{entClient: client, redeemService: redeemService, userRepo: userRepo}
 
 	err = svc.HandlePaymentNotification(ctx, &payment.PaymentNotification{
