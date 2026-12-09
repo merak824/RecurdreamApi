@@ -1,18 +1,26 @@
 # 递归梦境API
 
-递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.23`，并保留 Recurdream 的本地定制。
+递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.28`，并保留 Recurdream 的本地定制。
 
 ## 当前版本
 
-- 当前版本：`v0.2.23`
+- 当前版本：`v0.2.28-rd.1`
 - 本仓库主分支：`main`
 - 上游项目：[Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)
-- 上游最新同步版本：[v0.2.23](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.23)
-- Recurdream 定制基线：`v0.2.23` + 本地业务定制
+- 上游最新同步版本：[v0.2.28](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.28)
+- Recurdream 定制基线：`v0.2.28` + 本地业务定制
 
 ## 发布记录
 
 这里记录递归梦境API同步上游和本地定制的主要发布节点，方便在 GitHub 主页直接查看版本变化。
+
+### v0.2.28-rd.1
+
+- 同步上游 Sub2API `v0.2.28`，保留利润分析独立模块及当天/近7天/近一个月/自定义时间联动、分组利润准入控制、上游成本探测、TTFT 优化与诊断、账号风控、红包/返佣/提现、品牌页面和蓝绿部署定制。
+- 合入跨平台账号池调度、Ollama Cloud 独立平台、Codex zstd 请求压缩、上游 JSON gzip 压缩、Gemini Responses 多轮会话和搜索兼容、GPT Image 统一生图输入等更新。
+- 合并调度上下文时同时保留上游平台拒绝后的候选过滤与本地流式调度标记；适配新的管理服务依赖和 Chat Completions 流扫描参数；用量表同时保留本地 TTFT 诊断与上游浮层定位修复。
+- 安全依赖更新：`vue-i18n` / `@intlify/message-compiler` 升级至 `11.4.25`，DOMPurify 升级至 `3.5.x`；依赖锁定文件与清单保持一致。
+- 上游兼容性变化：自定义 API Key 非法或冲突统一返回 `400 API_KEY_UNAVAILABLE`；无法解析的 WebSocket `previous_response_id` 显式报错；Chat Completions 转 Anthropic 默认开启提示词缓存，可在请求中显式关闭。
 
 ### v0.2.23
 
