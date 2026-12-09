@@ -623,7 +623,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 	// shouldClearStickySession / recheck 等会 clearBinding 的分支之前跳过，
 	// 保留绑定回落其它候选。
 	if compositePoolPlatformDenied(ctx, account.Platform) {
-		return nil, false, nil
+		return nil, openAIStickyEscapeOutcome{}, nil
 	}
 	if shouldClearStickySession(account, req.RequestedModel) || !openAISchedulingPlatformMatchesAccount(ctx, account, req.Platform) || !account.IsOpenAICompatible() || !account.IsSchedulable() {
 		clearBinding()
