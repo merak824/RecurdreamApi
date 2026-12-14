@@ -1,18 +1,25 @@
 # 递归梦境API
 
-递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.28`，并保留 Recurdream 的本地定制。
+递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.29`，并保留 Recurdream 的本地定制。
 
 ## 当前版本
 
-- 当前版本：`v0.2.28-rd.1`
+- 当前版本：`v0.2.29-rd.1`
 - 本仓库主分支：`main`
 - 上游项目：[Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)
-- 上游最新同步版本：[v0.2.28](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.28)
-- Recurdream 定制基线：`v0.2.28` + 本地业务定制
+- 上游最新同步版本：[v0.2.29](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)
+- Recurdream 定制基线：`v0.2.29` + 本地业务定制
 
 ## 发布记录
 
 这里记录递归梦境API同步上游和本地定制的主要发布节点，方便在 GitHub 主页直接查看版本变化。
+
+### v0.2.29-rd.1
+
+- 同步上游 Sub2API `v0.2.29`，保留 Recurdream 的利润分析、分组利润准入、上游成本探测、TTFT 调度与诊断、红包、返佣、提现及蓝绿部署定制。
+- 新增 GPT-6.3 Astra 模型、定价与推理强度策略支持，修复模型映射和透传场景下模型冷却未生效的问题。
+- OpenAI API Key 自定义中转可选择按出站 Fast / Ultrafast 档位计费，默认关闭。OAuth 自动使用重置卡可分别选择 5 小时和 7 天触发窗口，默认同时开启。
+- Go 工具链及预构建镜像更新至 `1.27.5`，`golang.org/x/net` 更新至 `v0.64.0`。
 
 ### v0.2.28-rd.1
 
