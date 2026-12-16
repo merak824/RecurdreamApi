@@ -193,6 +193,19 @@
                   <span v-if="row.cache_ttl_overridden" :title="t('usage.cacheTtlOverriddenHint')" class="inline-flex items-center rounded px-1 py-px text-[10px] font-medium leading-tight bg-rose-100 text-rose-600 ring-1 ring-inset ring-rose-200 dark:bg-rose-500/20 dark:text-rose-400 dark:ring-rose-500/30 cursor-help">R</span>
                 </div>
               </div>
+              <div v-if="row.cache_read_tokens > 0 && cacheHitRate(row) != null" class="flex flex-wrap items-center gap-1.5 pl-5 pt-0.5" data-testid="cache-hit-rate">
+                <span class="text-[11px] text-gray-500 dark:text-gray-400">{{ t('usage.cacheHit') }}</span>
+                <span class="text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{{ cacheHitRate(row)!.toFixed(1) }}%</span>
+                <span
+                  class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                  :class="cacheTierClass(cacheHitRate(row)!)"
+                  :aria-label="t('usage.cacheTierLabel', { tier: t(`usage.cacheTier.${cacheTier(cacheHitRate(row)!)}`) })"
+                  data-testid="cache-tier-badge"
+                >
+                  <svg aria-hidden="true" class="h-3 w-3" viewBox="0 0 16 16" fill="none"><path d="M8.8 1.5 3.9 8h3l-.7 6.5L12.1 7h-3l-.3-5.5Z" fill="currentColor"/></svg>
+                  {{ t(`usage.cacheTier.${cacheTier(cacheHitRate(row)!)}`) }}
+                </span>
+              </div>
               <div v-if="hasImageInputTokens(row)" class="flex items-center gap-2">
                 <div class="inline-flex items-center gap-1">
                   <svg class="h-3.5 w-3.5 text-fuchsia-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
@@ -207,14 +220,21 @@
               </div>
             </div>
             <!-- Token Detail Tooltip -->
-            <div
-              class="group relative"
-              @mouseenter="showTokenTooltip($event, row)"
-              @mouseleave="hideTokenTooltip"
-            >
-              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
+            <div class="group relative">
+              <button
+                type="button"
+                class="flex h-8 w-8 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors duration-150 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 dark:bg-gray-700 dark:hover:bg-blue-900/50"
+                data-testid="token-details-trigger"
+                :aria-label="t('usage.tokenDetails')"
+                :aria-expanded="tokenTooltipVisible && tokenTooltipData?.id === row.id"
+                @mouseenter="showTokenTooltip($event, row)"
+                @mouseleave="hideTokenTooltip"
+                @focus="showTokenTooltip($event, row)"
+                @blur="hideTokenTooltip"
+                @keydown.esc="hideTokenTooltip"
+              >
                 <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
-              </div>
+              </button>
             </div>
           </div>
         </template>
@@ -361,10 +381,35 @@
         top: tokenTooltipPosition.y + 'px'
       }"
     >
-      <div class="whitespace-nowrap rounded-lg border border-gray-700 bg-gray-900 px-3 py-2.5 text-xs text-white shadow-xl dark:border-gray-600 dark:bg-gray-800">
+      <div class="max-h-[min(75vh,36rem)] w-[min(19rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-slate-600/80 bg-slate-900 px-3.5 py-3 text-xs text-white shadow-2xl shadow-black/40 dark:border-slate-600/80 dark:bg-slate-900" data-testid="token-tooltip-card">
         <div class="space-y-1.5">
           <div>
-            <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.tokenDetails') }}</div>
+            <div v-if="tokenTooltipData && tokenTooltipData.cache_read_tokens > 0 && cacheHitRate(tokenTooltipData) != null" class="mb-2.5 border-b border-slate-700 pb-2.5" data-testid="cache-insight">
+              <div class="flex items-center gap-2">
+                <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/20 bg-cyan-400/10 text-cyan-300">
+                  <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 20 20" fill="none"><rect x="5" y="5" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 8h4v4H8zM2.5 7h2M2.5 10h2M2.5 13h2m11-6h2m-2 3h2m-2 3h2M7 2.5v2m3-2v2m3-2v2m-6 11v2m3-2v2m3-2v2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="font-semibold text-slate-100">{{ t('usage.cacheHit') }} {{ cacheHitRate(tokenTooltipData)!.toFixed(1) }}% <span class="text-slate-500">·</span> {{ t(`usage.cacheTier.${cacheTier(cacheHitRate(tokenTooltipData)!)}`) }}</div>
+                  <div class="mt-0.5 text-[10px] tracking-[0.12em] text-slate-400">{{ t('usage.cacheInsightSubtitle') }}</div>
+                </div>
+              </div>
+              <div v-if="cacheSavings(tokenTooltipData) != null" class="mt-2.5 rounded-lg border border-emerald-400/20 bg-gradient-to-br from-emerald-400/[0.12] via-cyan-400/[0.08] to-blue-500/[0.12] px-3 py-2.5" data-testid="cache-savings">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="flex min-w-0 items-center gap-1.5 text-slate-300">
+                    <svg aria-hidden="true" class="h-3.5 w-3.5 shrink-0 text-emerald-300" viewBox="0 0 16 16" fill="none"><path d="M8 1.5v13M11.5 4.2c-.4-1-1.5-1.7-3.1-1.7-1.7 0-3 .8-3 2s1.1 1.8 3 2.2c2 .4 3 1 3 2.4s-1.3 2.5-3.2 2.5c-1.5 0-2.7-.6-3.3-1.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    <span class="truncate">{{ t('usage.cacheEstimatedSavings') }}</span>
+                  </div>
+                  <span v-if="cacheSavingsRate(tokenTooltipData) != null" class="shrink-0 rounded-full bg-emerald-300/15 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-300" data-testid="cache-savings-rate">{{ cacheSavingsRate(tokenTooltipData) }}%</span>
+                </div>
+                <div class="mt-1 text-2xl font-bold leading-tight tracking-tight tabular-nums text-emerald-300">${{ cacheSavings(tokenTooltipData)!.toFixed(6) }}</div>
+              </div>
+              <p class="mt-2 text-[11px] leading-relaxed text-slate-300">{{ t(`usage.cacheTierDescription.${cacheTier(cacheHitRate(tokenTooltipData)!)}`) }}</p>
+              <div class="mt-2 flex flex-wrap gap-x-2 gap-y-1 border-t border-dashed border-slate-700 pt-2 text-[10px] leading-relaxed text-slate-400" data-testid="cache-tier-legend">
+                <span v-for="tier in CACHE_TIERS" :key="tier" class="inline-block">{{ t(`usage.cacheTierRange.${tier}`) }}</span>
+              </div>
+            </div>
+            <div class="mb-1 text-xs font-semibold text-gray-300">{{ t('usage.tokenDetails') }}</div>
             <div v-if="tokenTooltipData && tokenTooltipData.input_tokens > 0 && !hasImageInputTokens(tokenTooltipData)" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.input_tokens.toLocaleString() }}</span>
@@ -753,6 +798,54 @@ const tokenTooltipVisible = ref(false)
 const tokenTooltipPosition = ref({ x: 0, y: 0 })
 const tokenTooltipEl = ref<HTMLElement | null>(null)
 const tokenTooltipData = ref<AdminUsageLog | null>(null)
+const CACHE_TIERS = ['super', 'great', 'good', 'low', 'none'] as const
+type CacheTier = typeof CACHE_TIERS[number]
+
+const cacheHitRate = (row: AdminUsageLog): number | null => {
+  const inputTokens = Number(row.input_tokens) || 0
+  const cacheCreationTokens = Number(row.cache_creation_tokens) || 0
+  const cacheReadTokens = Number(row.cache_read_tokens) || 0
+  const totalInputTokens = inputTokens + cacheCreationTokens + cacheReadTokens
+  if (cacheReadTokens <= 0 || totalInputTokens <= 0) return null
+  return (cacheReadTokens / totalInputTokens) * 100
+}
+
+const cacheSavings = (row: AdminUsageLog): number | null => {
+  const inputTokens = Number(row.input_tokens) || 0
+  const cacheReadTokens = Number(row.cache_read_tokens) || 0
+  const inputCost = Number(row.input_cost)
+  const cacheReadCost = Number(row.cache_read_cost)
+  if (inputTokens <= 0 || cacheReadTokens <= 0 || !Number.isFinite(inputCost) || inputCost <= 0 || !Number.isFinite(cacheReadCost) || cacheReadCost < 0) return null
+  const estimated = cacheReadTokens * (inputCost / inputTokens) - cacheReadCost
+  return Number.isFinite(estimated) && estimated > 0 ? estimated : null
+}
+
+const cacheSavingsRate = (row: AdminUsageLog): number | null => {
+  const inputTokens = Number(row.input_tokens) || 0
+  const cacheReadTokens = Number(row.cache_read_tokens) || 0
+  const inputCost = Number(row.input_cost)
+  if (inputTokens <= 0 || cacheReadTokens <= 0 || !Number.isFinite(inputCost) || inputCost <= 0) return null
+  const baselineCost = cacheReadTokens * (inputCost / inputTokens)
+  const savings = cacheSavings(row)
+  if (savings == null || baselineCost <= 0) return null
+  return Math.round(Math.min(100, (savings / baselineCost) * 100))
+}
+
+const cacheTier = (hitRate: number): CacheTier => {
+  if (hitRate >= 90) return 'super'
+  if (hitRate >= 70) return 'great'
+  if (hitRate >= 40) return 'good'
+  if (hitRate > 0) return 'low'
+  return 'none'
+}
+
+const cacheTierClass = (hitRate: number): string => {
+  const tier = cacheTier(hitRate)
+  if (tier === 'super') return 'border-emerald-400/25 bg-emerald-400/10 text-emerald-600 dark:text-emerald-300'
+  if (tier === 'great') return 'border-cyan-400/25 bg-cyan-400/10 text-cyan-700 dark:text-cyan-300'
+  if (tier === 'good') return 'border-sky-400/25 bg-sky-400/10 text-sky-700 dark:text-sky-300'
+  return 'border-slate-400/25 bg-slate-400/10 text-slate-600 dark:text-slate-300'
+}
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)
@@ -897,7 +990,7 @@ const hideTooltip = () => {
 }
 
 // Token tooltip functions
-const showTokenTooltip = (event: MouseEvent, row: AdminUsageLog) => {
+const showTokenTooltip = (event: MouseEvent | FocusEvent, row: AdminUsageLog) => {
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
   tokenTooltipData.value = row

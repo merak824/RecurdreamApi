@@ -2,6 +2,11 @@ export default {
     // Dashboard
     dashboard: {
       title: 'Admin Dashboard',
+      controlCenter: 'GATEWAY OPERATIONS',
+      poolOperational: 'Account pool healthy · {count} available',
+      poolDegraded: 'Attention required · {count} accounts in error',
+      monitorChannels: 'Open channel monitor',
+      heroManageAccounts: 'Manage accounts',
       description: 'System overview and real-time statistics',
       apiKeys: 'API Keys',
       totalApiKeys: 'Total API Keys',

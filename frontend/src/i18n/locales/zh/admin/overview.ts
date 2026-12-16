@@ -2,6 +2,11 @@ export default {
     // Dashboard
     dashboard: {
       title: '管理控制台',
+      controlCenter: '智能中转运营中心',
+      poolOperational: '账号池运行正常 · {count} 个可用账号',
+      poolDegraded: '账号池需要关注 · {count} 个异常账号',
+      monitorChannels: '查看渠道监控',
+      heroManageAccounts: '管理上游账号',
       description: '系统概览与统计数据',
       apiKeys: 'API 密钥',
       totalApiKeys: 'API 密钥总数',

@@ -18,6 +18,8 @@ import { nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
 import zh from '@/i18n/locales/zh/admin/resources'
+import enDashboard from '@/i18n/locales/en/dashboard'
+import zhDashboard from '@/i18n/locales/zh/dashboard'
 import UsageTable from '../UsageTable.vue'
 
 let locale: 'en' | 'zh' = 'en'
@@ -25,11 +27,29 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
+    'usage.cacheHitRate': enDashboard.usage.cacheHitRate,
+    'usage.cacheEstimatedSavings': enDashboard.usage.cacheEstimatedSavings,
+    'usage.cacheEstimatedSavingsHint': enDashboard.usage.cacheEstimatedSavingsHint,
   },
   zh: {
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
+    'usage.cacheHitRate': zhDashboard.usage.cacheHitRate,
+    'usage.cacheEstimatedSavings': zhDashboard.usage.cacheEstimatedSavings,
+    'usage.cacheEstimatedSavingsHint': zhDashboard.usage.cacheEstimatedSavingsHint,
   },
+}
+
+const resolveUsageMessage = (key: string): string | undefined => {
+  if (![
+    'usage.cacheInsightSubtitle',
+    'usage.cacheHit',
+  ].includes(key) && !key.startsWith('usage.cacheTier.') && !key.startsWith('usage.cacheTierRange.')) return undefined
+  const value = key.slice('usage.'.length).split('.').reduce<unknown>((current, part) => {
+    if (!current || typeof current !== 'object') return undefined
+    return (current as Record<string, unknown>)[part]
+  }, locale === 'en' ? enDashboard.usage : zhDashboard.usage)
+  return typeof value === 'string' ? value : undefined
 }
 
 const messages: Record<string, string> = {
@@ -112,7 +132,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => localizedMessages[locale][key] ?? messages[key] ?? key,
+      t: (key: string) => localizedMessages[locale][key] ?? messages[key] ?? resolveUsageMessage(key) ?? key,
     }),
   }
 })
@@ -164,6 +184,61 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it('shows the normalized cache hit rate and estimated savings in the token details', async () => {
+    const row = {
+      ...baseImageRow,
+      image_count: 0,
+      billing_mode: 'token',
+      input_tokens: 1000,
+      cache_creation_tokens: 200,
+      cache_read_tokens: 700,
+      input_cost: 0.002,
+      cache_read_cost: 0.0003,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      expect(wrapper.get('[data-testid="cache-hit-rate"]').text()).toContain('36.8%')
+      expect(wrapper.get('[data-testid="cache-tier-badge"]').text()).toContain('Low')
+      await wrapper.get('[data-testid="token-details-trigger"]').trigger('mouseenter')
+      await nextTick()
+      expect(wrapper.get('[data-testid="cache-insight"]').text()).toContain('36.8%')
+      expect(wrapper.get('[data-testid="cache-savings"]').text()).toContain('$0.001100')
+      expect(wrapper.get('[data-testid="cache-savings-rate"]').text()).toBe('79%')
+      expect(wrapper.get('[data-testid="cache-tier-legend"]').text()).toContain('≥90% Excellent')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('counts fully cached input and hides savings when uncached input pricing is unavailable', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-cache-without-pricing',
+      image_count: 0,
+      billing_mode: 'token',
+      input_tokens: 0,
+      cache_creation_tokens: 0,
+      cache_read_tokens: 50,
+      input_cost: 0,
+      cache_read_cost: 0,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      expect(wrapper.get('[data-testid="cache-hit-rate"]').text()).toContain('100.0%')
+      await wrapper.get('[data-testid="token-details-trigger"]').trigger('mouseenter')
+      await nextTick()
+      expect(wrapper.find('[data-testid="cache-savings"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {
@@ -171,7 +246,7 @@ describe('admin UsageTable tooltip', () => {
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     try {
-      await wrapper.find('.group.relative').trigger('mouseenter')
+      await wrapper.get('[data-testid="token-details-trigger"]').trigger('mouseenter')
       await nextTick()
       const text = wrapper.get('.fixed').text()
       expect(text).toContain('30m')
