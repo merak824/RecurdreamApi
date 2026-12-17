@@ -508,6 +508,8 @@ describe('admin UsageView request ID column visibility', () => {
     await wrapper.vm.$nextTick()
 
     const usageTable = wrapper.findComponent(UsageTableStub)
+    const keys = usageTable.props('columns').map((column: { key: string }) => column.key)
+    expect(keys.slice(keys.indexOf('tokens'), keys.indexOf('tokens') + 3)).toEqual(['tokens', 'cache_hit', 'cost'])
     expect(usageTable.props('columns')).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ key: 'request_id' })]),
     )

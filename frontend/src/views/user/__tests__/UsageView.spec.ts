@@ -274,7 +274,9 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
 
-    expect(wrapper.findComponent(UsageTable).props('columns').map((column: { key: string }) => column.key)).toContain('latency')
+    const keys = wrapper.findComponent(UsageTable).props('columns').map((column: { key: string }) => column.key)
+    expect(keys).toContain('latency')
+    expect(keys.slice(keys.indexOf('tokens'), keys.indexOf('tokens') + 3)).toEqual(['tokens', 'cache_hit', 'cost'])
     expect(query).toHaveBeenCalled()
     expect(getStats).toHaveBeenCalled()
     expect(getDashboardModels).toHaveBeenCalled()

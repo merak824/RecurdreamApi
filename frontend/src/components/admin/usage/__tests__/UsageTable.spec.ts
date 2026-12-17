@@ -42,9 +42,8 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
 
 const resolveUsageMessage = (key: string): string | undefined => {
   if (![
-    'usage.cacheInsightSubtitle',
     'usage.cacheHit',
-  ].includes(key) && !key.startsWith('usage.cacheTier.') && !key.startsWith('usage.cacheTierRange.')) return undefined
+  ].includes(key) && !key.startsWith('usage.cacheTier.') && !key.startsWith('usage.cacheTierDescription.')) return undefined
   const value = key.slice('usage.'.length).split('.').reduce<unknown>((current, part) => {
     if (!current || typeof current !== 'object') return undefined
     return (current as Record<string, unknown>)[part]
@@ -138,7 +137,7 @@ vi.mock('vue-i18n', async () => {
 })
 
 const DataTableStub = {
-  props: ['data'],
+  props: ['data', 'columns'],
   template: `
     <div>
       <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
@@ -146,6 +145,9 @@ const DataTableStub = {
         <slot name="cell-reasoning_effort" :row="row" :value="row.reasoning_effort" />
         <slot name="cell-billing_mode" :row="row" />
         <slot name="cell-tokens" :row="row" />
+        <div v-if="columns.some(col => col.key === 'cache_hit')" data-cell="cache_hit">
+          <slot name="cell-cache_hit" :row="row" />
+        </div>
         <slot name="cell-latency" :row="row" />
         <slot name="cell-cost" :row="row" />
         <slot name="cell-request_id" :row="row" />
@@ -183,8 +185,84 @@ const baseImageRow = {
   image_size_breakdown: null,
 }
 
+const cacheColumn = { key: 'cache_hit', label: 'Cache hit' }
+
 describe('admin UsageTable tooltip', () => {
-  it('shows the normalized cache hit rate and estimated savings in the token details', async () => {
+  it('keeps the flame dimensions fixed, caps heat at 90% and omits the trigger for zero hits', async () => {
+    const rows = [0, 1, 1000, 4000, 7000, 9000, 10000].map(read => ({
+      ...baseImageRow,
+      request_id: `cache-${read}`,
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 10000 - read,
+      cache_read_tokens: read,
+    }))
+    const noInput = { ...rows[0], request_id: 'no-input', input_tokens: 0 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [...rows, noInput, { ...baseImageRow, input_tokens: 20 }], columns: [cacheColumn] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const cells = wrapper.findAll('[data-cell="cache_hit"]')
+      expect(cells[0].text()).toContain('0.0%')
+      expect(cells[0].text()).toContain('No hits')
+      expect(cells[0].find('.fire').exists()).toBe(false)
+      expect(cells.slice(0, 7).every(cell => cell.findAll('.logs rect').length === 2)).toBe(true)
+      expect(cells[0].find('.embers').exists()).toBe(false)
+      expect(cells[1].findAll('.embers')).toHaveLength(2)
+      expect(cells[1].find('.fragment').exists()).toBe(false)
+      expect(cells[3].find('.fragment').exists()).toBe(true)
+      expect(cells[1].find('.inner').exists()).toBe(true)
+      expect(cells[1].find('.core').exists()).toBe(true)
+      expect(cells[1].find('.plume').exists()).toBe(true)
+      expect(cells[1].find('.tongue').exists()).toBe(false)
+      expect(cells[3].findAll('.tongue')).toHaveLength(1)
+      expect(cells[4].findAll('.tongue')).toHaveLength(2)
+      expect(cells[1].text()).toContain('<0.1%')
+      expect(cells[3].text()).toContain('Good')
+      expect(cells[4].text()).toContain('Very good')
+      expect(cells[5].text()).toContain('Excellent')
+      const flames = cells.slice(1, 7).map(cell => cell.get('svg').element as SVGElement)
+      const heat = flames.map(flame => Number(flame.style.getPropertyValue('--heat')))
+      for (const flame of flames) {
+        expect(flame.getAttribute('width')).toBe('30')
+        expect(flame.getAttribute('height')).toBe('36')
+      }
+      for (let i = 1; i < 5; i++) expect(heat[i]).toBeGreaterThan(heat[i - 1])
+      expect(heat.slice(4)).toEqual([1, 1])
+      for (const selector of ['.fire', '.core']) {
+        const colors = flames.map(flame => flame.querySelector(selector)?.getAttribute('fill'))
+        expect(colors[0]).toBe(colors[1])
+        expect(new Set(colors.slice(1, 5)).size).toBe(4)
+        expect(colors[5]).toBe(colors[4])
+      }
+      const sparks = flames.map(flame => flame.querySelectorAll('.sparks circle').length)
+      const cycles = flames.map(flame => parseFloat(flame.style.getPropertyValue('--cycle')))
+      for (let i = 2; i < 5; i++) {
+        expect(sparks[i]).toBeGreaterThan(sparks[i - 1])
+        expect(cycles[i]).toBeLessThan(cycles[i - 1])
+      }
+      expect(sparks[5]).toBe(sparks[4])
+      expect(cycles[5]).toBe(cycles[4])
+      expect(cells[7].text()).toBe('—')
+      expect(cells[8].text()).toBe('—')
+      expect(cells[0].find('button').exists()).toBe(false)
+      const trigger = cells[5].get('button')
+      await trigger.trigger('focus')
+      expect(wrapper.get('[data-testid="cache-insight"]').text()).toContain('90.0%')
+      await trigger.trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[data-testid="cache-insight"]').exists()).toBe(false)
+      await wrapper.setProps({ columns: [{ key: 'tokens', label: 'Tokens' }] })
+      expect(wrapper.find('[data-cell="cache_hit"]').exists()).toBe(false)
+      await wrapper.get('[data-request-id="cache-9000"] [data-testid="token-details-trigger"]').trigger('mouseenter')
+      expect(wrapper.find('[data-testid="cache-insight"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="token-tooltip-card"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows only cache details on flame hover, not on the percentage or tier', async () => {
     const row = {
       ...baseImageRow,
       image_count: 0,
@@ -196,18 +274,23 @@ describe('admin UsageTable tooltip', () => {
       cache_read_cost: 0.0003,
     }
     const wrapper = mount(UsageTable, {
-      props: { data: [row], loading: false, columns: [] },
+      props: { data: [row], loading: false, columns: [cacheColumn] },
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     try {
       expect(wrapper.get('[data-testid="cache-hit-rate"]').text()).toContain('36.8%')
       expect(wrapper.get('[data-testid="cache-tier-badge"]').text()).toContain('Low')
-      await wrapper.get('[data-testid="token-details-trigger"]').trigger('mouseenter')
+      await wrapper.get('[data-testid="cache-tier-badge"]').trigger('mouseenter')
+      await wrapper.get('[data-testid="cache-hit-percent"]').trigger('mouseenter')
+      expect(wrapper.find('[data-testid="cache-insight"]').exists()).toBe(false)
+      await wrapper.get('[data-testid="cache-flame-trigger"]').trigger('mouseenter')
       await nextTick()
       expect(wrapper.get('[data-testid="cache-insight"]').text()).toContain('36.8%')
       expect(wrapper.get('[data-testid="cache-savings"]').text()).toContain('$0.001100')
       expect(wrapper.get('[data-testid="cache-savings-rate"]').text()).toBe('79%')
-      expect(wrapper.get('[data-testid="cache-tier-legend"]').text()).toContain('≥90% Excellent')
+      expect(wrapper.find('[data-testid="token-tooltip-card"]').exists()).toBe(false)
+      await wrapper.get('[data-testid="cache-flame-trigger"]').trigger('mouseleave')
+      expect(wrapper.find('[data-testid="cache-insight"]').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -226,12 +309,12 @@ describe('admin UsageTable tooltip', () => {
       cache_read_cost: 0,
     }
     const wrapper = mount(UsageTable, {
-      props: { data: [row], loading: false, columns: [] },
+      props: { data: [row], loading: false, columns: [cacheColumn] },
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     try {
       expect(wrapper.get('[data-testid="cache-hit-rate"]').text()).toContain('100.0%')
-      await wrapper.get('[data-testid="token-details-trigger"]').trigger('mouseenter')
+      await wrapper.get('[data-testid="cache-flame-trigger"]').trigger('mouseenter')
       await nextTick()
       expect(wrapper.find('[data-testid="cache-savings"]').exists()).toBe(false)
     } finally {
