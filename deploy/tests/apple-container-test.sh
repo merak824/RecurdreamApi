@@ -27,6 +27,37 @@ assert_missing() {
     [[ ! -e "$1" ]] || fail "Expected path to be absent: $1"
 }
 
+# Translate the two BSD stat calls for Linux CI. Keep real ownership and
+# permission checks in both this test and the child Bash script.
+if [[ "$OSTYPE" == linux* ]]; then
+    stat() {
+        case "${1-} ${2-}" in
+            '-f %u')  command stat -c '%u' "${@:3}" ;;
+            '-f %Lp') command stat -c '%a' "${@:3}" ;;
+            *)        command stat "$@" ;;
+        esac
+    }
+
+    # Read the same keys from the fake container CLI's JSON on Linux.
+    plutil() {
+        [[ $# == 6 && $1 == -extract && $4 == -o && $5 == - && $6 == - ]] || return 1
+        python3 -c '
+import json, sys
+path, fmt = sys.argv[1:]
+value = json.load(sys.stdin)
+for key in path.split("."):
+    value = value[int(key) if isinstance(value, list) else key]
+if fmt == "json":
+    print(json.dumps(value))
+elif fmt == "raw" and isinstance(value, str):
+    print(value)
+else:
+    sys.exit("unsupported plutil extraction")
+' "$2" "$3"
+    }
+    export -f stat plutil
+fi
+
 export FAKE_CONTAINER_STATE="${STATE_DIR}"
 export PATH="${TEST_DIR}/fixtures/bin:${PATH}"
 export SUB2API_ENV_FILE="${ENV_FILE}"

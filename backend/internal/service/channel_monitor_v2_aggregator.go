@@ -18,14 +18,17 @@ const (
 	// First tick after upgrade prioritizes the default 90m view (with small padding).
 	channelMonitorV2BootstrapFirst = 2 * time.Hour
 	// Always refresh a small trailing window so late writes land without
-	// re-aggregating large history every tick.
+	// re-aggregating large history every tick. When the configured refresh
+	// interval is longer than this base window, runOnce expands the overlap to
+	// cover a full interval (plus margin) so no minute falls between ticks.
 	channelMonitorV2RecentOverlap = 10 * time.Minute
+	channelMonitorV2OverlapMargin = 2 * time.Minute
 
 	// Gentle backfill: small adaptive chunks, never default 24h hammering.
 	// Initial historical chunk after the 2h seed.
 	channelMonitorV2BackfillChunkInit = time.Hour
 	channelMonitorV2MinBackfillChunk  = 15 * time.Minute
-	// Depth-based ceilings (product phases 90m → 1d → 7d → 30d → 90d).
+	// Depth-based ceilings (product phases 90m → 1d → 7d → 90d retention).
 	channelMonitorV2MaxChunkNear1d = 2 * time.Hour
 	channelMonitorV2MaxChunkNear7d = 4 * time.Hour
 	channelMonitorV2MaxChunkFar    = 6 * time.Hour
@@ -170,7 +173,18 @@ func (s *ChannelMonitorV2Aggregator) loop() {
 			}
 		}
 		cancel()
-		s.runOnce()
+		started := time.Now()
+		// Include any failure backoff floor in the overlap so a delayed tick
+		// still re-aggregates every minute since the previous successful one.
+		s.mu.Lock()
+		overlapInterval := interval
+		if s.nextWaitFloor > overlapInterval {
+			overlapInterval = s.nextWaitFloor
+		}
+		s.mu.Unlock()
+		s.runOnce(overlapInterval)
+		elapsed := time.Since(started)
+		logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] tick finished interval=%s elapsed=%s", interval, elapsed)
 		// Hard gate: never compress bootstrap to multi-Hz ticks. Soft gate: on
 		// repeated failures raise the wait floor (exponential backoff).
 		s.mu.Lock()
@@ -213,7 +227,18 @@ func (s *ChannelMonitorV2Aggregator) wait(interval time.Duration) bool {
 	}
 }
 
-func (s *ChannelMonitorV2Aggregator) runOnce() {
+// channelMonitorV2RecentOverlapFor returns the trailing window each tick must
+// recompute. It is never shorter than the base 10m window, and grows with the
+// configured refresh interval so ticks spaced further apart cannot leave gaps.
+func channelMonitorV2RecentOverlapFor(interval time.Duration) time.Duration {
+	overlap := channelMonitorV2RecentOverlap
+	if interval > 0 && interval+channelMonitorV2OverlapMargin > overlap {
+		overlap = interval + channelMonitorV2OverlapMargin
+	}
+	return overlap
+}
+
+func (s *ChannelMonitorV2Aggregator) runOnce(interval time.Duration) {
 	s.mu.Lock()
 	parent := s.ctx
 	s.mu.Unlock()
@@ -255,13 +280,13 @@ func (s *ChannelMonitorV2Aggregator) runOnce() {
 	}
 
 	// Always refresh the trailing overlap so late usage/error writes land in 1m facts.
-	if err := s.repo.RecomputeRange(ctx, now.Add(-channelMonitorV2RecentOverlap), now); err != nil {
+	if err := s.repo.RecomputeRange(ctx, now.Add(-channelMonitorV2RecentOverlapFor(interval)), now); err != nil {
 		logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] overlap aggregation failed: %v", err)
 		return
 	}
 
 	// Phase 2: walk history backward at most one chunk per tick until retention max (90d).
-	// Product UI (30d) fills first; remaining 30–90d continues silently.
+	// Product UI (7d) fills first; remaining history continues silently for audit retention.
 	retentionCutoff := now.Add(-channelMonitorV2RetentionMax)
 	if !cursor.After(retentionCutoff) {
 		return
@@ -281,10 +306,10 @@ func (s *ChannelMonitorV2Aggregator) runOnce() {
 		chunk = channelMonitorV2MinBackfillChunk
 	}
 	start := end.Add(-chunk)
-	// Once bootstrap reaches historical data, keep chunks on day boundaries so
-	// daily rollups never depend on 1m rows from two independently pruned chunks.
+	// Once bootstrap reaches historical data, keep chunks on local day boundaries
+	// so daily rollups never depend on 1m rows from two independently pruned chunks.
 	if end.Before(now.Add(-7 * 24 * time.Hour)) {
-		aligned := end.Add(-chunk).Truncate(24 * time.Hour)
+		aligned := channelMonitorV2BucketFloor(end.Add(-chunk), 24*time.Hour)
 		if aligned.Before(end) {
 			start = aligned
 		}

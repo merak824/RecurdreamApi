@@ -10,13 +10,15 @@ const { getSnapshot, getMatrix, getUserGroupRates } = vi.hoisted(() => ({
 }))
 vi.mock('@/api/channelMonitorV2', () => ({ getSnapshot, getMatrix }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: false }) }))
+vi.mock('@/utils/featureFlags', () => ({ isChannelMonitorV1Mode: () => false }))
+vi.mock('@/api/channelMonitor', () => ({ list: vi.fn() }))
 vi.mock('@/api/groups', () => ({ userGroupsAPI: {
   getAvailable: async () => [{ id: 1, rate_multiplier: 1 }, { id: 2, rate_multiplier: 0.5 }], getUserGroupRates,
 } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 const coverage = { requested_start: '2026-12-18T00:00:00Z', requested_end: '2026-12-18T01:30:00Z',
   bucket_seconds: 300, coverage_complete: true, data_through: '2026-12-18T01:25:00Z' }
-const metrics = { error_rate: 0.12, ttft: { p50_ms: 500 }, cache_rate: 0.75 }
+const metrics = { error_rate: 0.12, ttft: { avg_ms: 500, p50_ms: 500, sample_count: 2 }, cache_rate: 0.75, cache_rate_denominator: 20 }
 const trend = [{ bucket_start: coverage.requested_start, metrics }]
 const snapshot = { coverage, metrics, trend, config: { refresh_interval_seconds: 60,
   health_thresholds: { warning_ttft_ms: 3000, critical_ttft_ms: 10000 } } }
@@ -53,8 +55,11 @@ describe('channel status cards', () => {
     expect(second.text()).toContain('用户倍率 0.5x')
     expect(second.text()).toContain('暂无数据')
     expect(second.text()).not.toContain('88.0%')
+    // Fixed slot count; data sits at the right edge and missing slots pad on the left.
+    expect(first.findAll('.track button')).toHaveLength(18)
     expect(first.findAll('.track button.unknown')).toHaveLength(17)
-    await first.get('.track button').trigger('focus')
+    expect(second.findAll('.track button')).toHaveLength(18)
+    await first.get('.track button.healthy').trigger('focus')
     expect(first.get('.readout').text()).toContain('88.0%')
     await first.get('.track button').trigger('keydown', { key: 'Escape' })
     expect(first.find('.readout').exists()).toBe(false)
@@ -76,7 +81,7 @@ describe('channel status cards', () => {
     const { router, wrapper } = mounted
     const card = wrapper.get('article').element
     getSnapshot.mockRejectedValueOnce(new Error('offline'))
-    await router.replace('/monitor/cards?range=30d')
+    await router.replace('/monitor/cards?range=7d')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').exists()).toBe(true)
     expect(wrapper.get('article').element).toBe(card)
@@ -84,7 +89,7 @@ describe('channel status cards', () => {
     expect(wrapper.get('article').text()).toContain('90m')
     await wrapper.get('.refresh').trigger('click')
     await flushPromises()
-    expect(wrapper.get('figcaption').text()).toContain('30d')
+    expect(wrapper.get('figcaption').text()).toContain('7d')
     const updatedCard = wrapper.get('article').element
     expect(updatedCard).not.toBe(card)
     await vi.advanceTimersByTimeAsync(60000)

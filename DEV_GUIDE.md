@@ -1,5 +1,9 @@
 # sub2api 项目开发指南
 
+> 本机当前只使用一套 Docker `dev` 开发环境。源码位置、启动命令和端口以
+> [Windows 本地开发环境](deploy/LOCAL_DEV_WINDOWS.md) 为准。
+> 下文 PostgreSQL 16 Windows 服务等配置属于历史记录，不作为本机当前启动依据。
+
 > 本文档记录项目环境配置、常见坑点和注意事项，供 Claude Code 和团队成员参考。
 
 ## 一、项目基本信息

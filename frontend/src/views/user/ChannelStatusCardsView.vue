@@ -13,17 +13,17 @@
             </div>
           </div>
           <div class="flex items-center gap-2">
-            <MonitorViewSwitch :range="range" />
+            <MonitorViewSwitch v-if="!isV1Mode" :range="range" />
             <button class="refresh" type="button" :disabled="loading" :aria-label="t('common.refresh')" :title="t('common.refresh')" @click="reload">
               <Icon name="refresh" size="sm" :class="{ 'motion-safe:animate-spin': loading }" />
             </button>
           </div>
         </header>
-        <div :key="result?.range" class="summary monitor-data">
+        <div v-if="!isV1Mode" :key="result?.range" class="summary monitor-data">
           <dl class="monitor-sequence">
             <div><dt>{{ t('channelMonitorV2.cards.availability') }}</dt><dd :class="overall?.availabilityState">{{ overall?.availability ?? '—' }}</dd></div>
             <div><dt>{{ t('channelMonitorV2.cards.cache') }}</dt><dd>{{ overall?.cache ?? '—' }}</dd></div>
-            <div><dt>{{ t('channelMonitorV2.metrics.ttftP50') }}</dt><dd :class="overall?.latencyState">{{ overall?.latency ?? '—' }}</dd></div>
+            <div><dt>{{ t('channelMonitorV2.metrics.ttftAvg') }}</dt><dd :class="overall?.latencyState">{{ overall?.latency ?? '—' }}</dd></div>
           </dl>
           <figure v-if="points.length" class="trend">
             <figcaption>{{ t('channelMonitorV2.matrix.title') }} · {{ displayedRange }}</figcaption>
@@ -33,7 +33,7 @@
             </svg>
           </figure>
         </div>
-        <footer>
+        <footer v-if="!isV1Mode">
           <div class="ranges" :style="{ '--selected': ranges.indexOf(range) }" role="group" :aria-label="t('channelMonitorV2.timeRange')">
             <button v-for="item in ranges" :key="item" :aria-pressed="range === item" type="button" @click="router.replace({ query: { range: item } })">{{ item }}</button>
           </div>
@@ -44,19 +44,27 @@
         </footer>
       </section>
       <p v-if="failed" role="alert" class="mt-4 text-sm critical">{{ t(result ? 'channelMonitorV2.cards.stale' : 'channelMonitorV2.loadFailed') }}</p>
-      <p v-if="coverage?.bootstrap?.active" role="status" class="mt-4 text-sm">{{ t('channelMonitorV2.bootstrap.title') }} · {{ t('channelMonitorV2.bootstrap.progress', { percent: Math.round(coverage.bootstrap.progress_percent) }) }}</p>
-      <p v-else-if="coverage && !coverage.coverage_complete" class="mt-4 text-sm">{{ t('channelMonitorV2.partialCoverage') }}</p>
-      <div v-if="loading && !result" class="channels mt-6">
+      <p v-if="!isV1Mode && coverage?.bootstrap?.active" role="status" class="mt-4 text-sm">{{ t('channelMonitorV2.bootstrap.title') }} · {{ t('channelMonitorV2.bootstrap.progress', { percent: Math.round(coverage.bootstrap.progress_percent) }) }}</p>
+      <p v-else-if="!isV1Mode && coverage && !coverage.coverage_complete" class="mt-4 text-sm">{{ t('channelMonitorV2.partialCoverage') }}</p>
+      <div v-if="loading && (isV1Mode ? !v1Loaded : !result)" class="channels mt-6">
         <div v-for="i in 4" :key="i" class="h-60 rounded-2xl bg-slate-200 motion-safe:animate-pulse dark:bg-slate-800" />
       </div>
-      <EmptyState v-else-if="result && !platforms.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
-      <template v-else-if="result && limits">
+      <EmptyState v-else-if="isV1Mode && v1Loaded && !v1Items.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
+      <EmptyState v-else-if="!isV1Mode && result && !platforms.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
+      <section v-else-if="isV1Mode && v1Loaded" class="platform" data-platform="probe">
+        <h2><span>{{ t('channelMonitorV2.admin.modeV1') }}</span><span>{{ v1Items.length }}</span></h2>
+        <div class="channels monitor-data monitor-sequence">
+          <ChannelProbeCard v-for="item in v1Items" :key="item.id" :item="item" />
+        </div>
+      </section>
+      <template v-else-if="!isV1Mode && result && limits">
         <section v-for="[platform, rows] in platforms" :key="platform" :data-platform="platform" class="platform">
           <h2><ProviderIcon :provider="platform" :size="22" />{{ providerLabel(platform) }}<span>{{ rows.length }}</span></h2>
           <div class="channels monitor-data monitor-sequence">
             <ChannelPulseCard
               v-for="row in rows" :key="`${platform}-${row.group_id}-${displayedRange}`" :row="row" :range="displayedRange"
               :rate="row.group_id ? rates.get(row.group_id) : undefined" :thresholds="limits" :starts="starts" :times="times"
+              :bucket-seconds="coverage?.bucket_seconds ?? 300" :data-through="coverage?.data_through"
             />
           </div>
         </section>
@@ -74,21 +82,27 @@ import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ProviderIcon from '@/components/user/monitor/ProviderIcon.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
+import { list as listChannelMonitorViews, type UserMonitorView } from '@/api/channelMonitor'
+import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
 import { getMatrix, getSnapshot, type MonitorMatrixResponse, type MonitorMatrixRow, type MonitorRange, type MonitorSnapshot } from '@/api/channelMonitorV2'
 import { userGroupsAPI } from '@/api/groups'
 import { useAuthStore } from '@/stores/auth'
 import ChannelPulseCard from '@/features/channel-monitor-v2/ChannelPulseCard.vue'
+import ChannelProbeCard from '@/features/channel-monitor-v2/ChannelProbeCard.vue'
 import MonitorViewSwitch from '@/features/channel-monitor-v2/MonitorViewSwitch.vue'
 import { alignedMetrics, cardMetrics } from '@/features/channel-monitor-v2/cardMetrics'
 import { monitorBucketStarts } from '@/features/channel-monitor-v2/monitorBuckets'
 import { formatMonitorMs } from '@/features/channel-monitor-v2/monitorFormat'
 
 const { t, locale } = useI18n()
-const { providerLabel } = useChannelMonitorFormat()
+const isV1Mode = computed(() => isChannelMonitorV1Mode())
+const v1Items = shallowRef<UserMonitorView[]>([])
+const v1Loaded = ref(false)
+const { providerLabel, formatRelativeTime } = useChannelMonitorFormat()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const ranges: MonitorRange[] = ['90m', '24h', '7d', '30d']
+const ranges: MonitorRange[] = ['90m', '12h', '24h', '7d']
 const range = computed(() => ranges.find(r => r === route.query.range) ?? '90m')
 // Keep labels, buckets and animation keys on the last complete response while switching.
 const result = shallowRef<{ range: MonitorRange; snapshot: MonitorSnapshot; matrix: MonitorMatrixResponse }>()
@@ -103,9 +117,24 @@ const starts = computed(() => coverage.value ? monitorBucketStarts(coverage.valu
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 }))
-const times = computed(() => starts.value.map(start => dateFormat.value.format(Date.parse(start))))
+const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}))
+const times = computed(() => {
+  const step = Math.max(60, coverage.value?.bucket_seconds ?? 300) * 1000
+  return starts.value.map(start => {
+    const startMs = Date.parse(start)
+    const endMs = startMs + step
+    const sameDay = new Date(startMs).toDateString() === new Date(endMs).toDateString()
+    return `${dateFormat.value.format(startMs)}–${sameDay ? timeFormat.value.format(endMs) : dateFormat.value.format(endMs)}`
+  })
+})
 const updateText = computed(() => {
   if (loading.value) return t('channelMonitorV2.updating')
+  if (isV1Mode.value) {
+    const checkedAt = v1Items.value[0]?.timeline[0]?.checked_at
+    return checkedAt ? t('channelMonitorV2.updatedTo', { time: formatRelativeTime(checkedAt) }) : t(v1Loaded.value ? 'channelMonitorV2.empty.title' : 'channelMonitorV2.loadFailed')
+  }
   const through = coverage.value?.data_through
   if (!through || through.startsWith('0001')) return t(failed.value ? 'channelMonitorV2.loadFailed' : 'channelMonitorV2.empty.title')
   return t('channelMonitorV2.updatedTo', { time: dateFormat.value.format(Date.parse(through)) })
@@ -155,6 +184,12 @@ async function reload() {
   loading.value = true
   failed.value = false
   try {
+    if (isV1Mode.value) {
+      const monitors = await listChannelMonitorViews({ signal: controller.signal })
+      if (!controller.signal.aborted) { v1Items.value = monitors.items ?? []; v1Loaded.value = true }
+      return
+    }
+    v1Loaded.value = false
     const [snapshot, matrix] = await Promise.all([
       getSnapshot(filter, auth.isAdmin, controller.signal),
       getMatrix(filter, 'platform_group', auth.isAdmin, controller.signal),
@@ -165,7 +200,7 @@ async function reload() {
   } finally {
     if (!controller.signal.aborted) {
       loading.value = false
-      seconds.value = coverage.value?.bootstrap?.active ? 10 : (result.value?.snapshot.config.refresh_interval_seconds || 60)
+      seconds.value = coverage.value?.bootstrap?.active ? 10 : (result.value?.snapshot.config.refresh_interval_seconds || 300)
       nextRefresh = Date.now() + seconds.value * 1000
     }
   }
@@ -175,7 +210,7 @@ function tick() {
   seconds.value = Math.max(0, Math.ceil((nextRefresh - Date.now()) / 1000))
   if (!seconds.value) void reload()
 }
-watch(range, reload, { immediate: true })
+watch([range, isV1Mode], reload, { immediate: true })
 onMounted(() => {
   void loadRates()
   timer = window.setInterval(tick, 1000)

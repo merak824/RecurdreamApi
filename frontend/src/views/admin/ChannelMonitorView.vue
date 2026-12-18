@@ -17,37 +17,21 @@
               : t('channelMonitorV2.admin.descriptionV2')
           }}
         </p>
-        <div class="mt-4 border-t border-gray-100 pt-4 dark:border-dark-700">
-          <div
-            class="tabs inline-flex w-full max-w-xl flex-wrap sm:w-auto"
-            role="tablist"
-            :aria-label="t('channelMonitorV2.admin.tabAria')"
-          >
-            <button
-              type="button"
-              role="tab"
-              class="tab flex-1 sm:flex-none"
-              :class="adminMonitorTab === 'v2' ? 'tab-active' : ''"
-              :aria-selected="adminMonitorTab === 'v2'"
-              @click="adminMonitorTab = 'v2'"
-            >
-              {{ t('channelMonitorV2.admin.tabV2') }}
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+          <span class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ t('channelMonitorV2.admin.modeLabel') }}</span>
+          <div class="inline-flex rounded-xl bg-gray-100 p-1 dark:bg-dark-700" role="group" :aria-label="t('channelMonitorV2.admin.modeLabel')">
+            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || isV1Mode" @click="setMonitorMode('v1')">
+              {{ t('channelMonitorV2.admin.modeV1') }}
             </button>
-            <button
-              type="button"
-              role="tab"
-              class="tab flex-1 sm:flex-none"
-              :class="adminMonitorTab === 'legacy' ? 'tab-active' : ''"
-              :aria-selected="adminMonitorTab === 'legacy'"
-              @click="adminMonitorTab = 'legacy'"
-            >
-              {{ isV1Mode ? t('channelMonitorV2.admin.tabV1Active') : t('channelMonitorV2.admin.tabV1History') }}
+            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="!isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || !isV1Mode" @click="setMonitorMode('v2')">
+              {{ t('channelMonitorV2.admin.modeV2') }}
             </button>
           </div>
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{ savingMode ? t('channelMonitorV2.admin.savingMode') : t('channelMonitorV2.admin.modeHint') }}</span>
         </div>
       </header>
 
-      <MonitorSettingsPanel v-if="adminMonitorTab === 'v2'" />
+      <MonitorSettingsPanel v-if="!isV1Mode" />
 
       <TablePageLayout v-else>
       <template #filters>
@@ -204,7 +188,7 @@ import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
 const { t } = useI18n()
 const appStore = useAppStore()
 const isV1Mode = computed(() => isChannelMonitorV1Mode())
-const adminMonitorTab = ref<'v2' | 'legacy'>(isChannelMonitorV1Mode() ? 'legacy' : 'v2')
+const savingMode = ref(false)
 const {
   providerLabel,
   providerBadgeClass,
@@ -248,6 +232,21 @@ const deleteConfirmMessage = computed(() => {
   const name = deleting.value?.name || ''
   return t('admin.channelMonitor.deleteConfirm', { name })
 })
+
+async function setMonitorMode(mode: 'v1' | 'v2') {
+  if (savingMode.value || (mode === 'v1') === isV1Mode.value) return
+  savingMode.value = true
+  try {
+    // Send only the mode field to avoid overwriting unrelated system settings.
+    await adminAPI.settings.updateSettings({ channel_monitor_mode: mode })
+    await appStore.fetchPublicSettings(true)
+    appStore.showSuccess(t('channelMonitorV2.admin.modeSaved', { mode: mode.toUpperCase() }))
+  } catch (err) {
+    appStore.showError(extractApiErrorMessage(err, t('common.error')))
+  } finally {
+    savingMode.value = false
+  }
+}
 
 async function reload() {
   if (abortController) abortController.abort()
@@ -382,11 +381,11 @@ async function confirmDelete() {
   }
 }
 
-watch(adminMonitorTab, (tab) => {
-  if (tab === 'legacy' && monitors.value.length === 0) void reload()
+watch(isV1Mode, (v1) => {
+  if (v1) void reload()
 })
 onMounted(() => {
-  if (adminMonitorTab.value === 'legacy') void reload()
+  if (isV1Mode.value) void reload()
 })
 onUnmounted(() => {
   if (searchTimeout) clearTimeout(searchTimeout)

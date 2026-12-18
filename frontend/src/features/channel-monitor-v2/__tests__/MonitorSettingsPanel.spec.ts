@@ -150,4 +150,19 @@ describe('MonitorSettingsPanel platform configuration', () => {
     expect(button(wrapper, 'addPlatform')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('accepts a custom aggregation interval and clamps it into range', async () => {
+    const wrapper = await panel()
+    const input = wrapper.get('input[aria-label="channelMonitorV2.settings.refreshCustomAria"]')
+    await input.setValue('120')
+    await button(wrapper, 'save').trigger('click')
+    await flushPromises()
+    expect(mocks.updateConfig.mock.calls[0][0].refresh_interval_seconds).toBe(120)
+
+    await input.setValue('5')
+    await button(wrapper, 'save').trigger('click')
+    await flushPromises()
+    expect(mocks.updateConfig.mock.calls[1][0].refresh_interval_seconds).toBe(30)
+    wrapper.unmount()
+  })
 })

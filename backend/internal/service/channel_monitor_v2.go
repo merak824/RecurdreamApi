@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
 const (
@@ -104,6 +106,7 @@ type ChannelMonitorV2Metric struct {
 	CacheRate                float64                 `json:"cache_rate"`
 	CacheRateNumerator       int64                   `json:"cache_rate_numerator"`
 	CacheRateDenominator     int64                   `json:"cache_rate_denominator"`
+	CacheRateAvailable       bool                    `json:"cache_rate_available"`
 	TTFT                     ChannelMonitorV2Latency `json:"ttft"`
 	Duration                 ChannelMonitorV2Latency `json:"duration"`
 	UpstreamAffectedRequests *int64                  `json:"upstream_affected_requests,omitempty"`
@@ -171,22 +174,22 @@ type ChannelMonitorV2Coverage struct {
 	CoverageComplete bool `json:"coverage_complete"`
 	BucketSeconds    int  `json:"bucket_seconds"`
 	// Bootstrap is set while the first-upgrade historical backfill toward the
-	// product windows (90m / 24h / 7d / 30d) is still running. Omitted or
-	// inactive once the 30d UI range is fully covered; longer retention (90d)
+	// product windows (90m / 12h / 24h / 7d) is still running. Omitted or
+	// inactive once the 7d UI range is fully covered; longer retention (90d)
 	// may continue silently without a progress banner.
 	Bootstrap *ChannelMonitorV2Bootstrap `json:"bootstrap,omitempty"`
 }
 
 // ChannelMonitorV2Bootstrap reports first-upgrade aggregation progress for the UI.
-// Progress is measured against the longest product window (30d), not full 90d retention.
+// Progress is measured against the longest product window (7d), not full 90d retention.
 type ChannelMonitorV2Bootstrap struct {
-	// Active is true while historical backfill has not yet covered the 30d product window.
+	// Active is true while historical backfill has not yet covered the 7d product window.
 	Active bool `json:"active"`
 	// ProgressPercent is 0–100 of history covered from now back toward TargetStart.
 	ProgressPercent int `json:"progress_percent"`
 	// CoveredFrom is the earliest minute already recomputed (backfill cursor).
 	CoveredFrom time.Time `json:"covered_from,omitempty"`
-	// TargetStart is now−30d (product bootstrap goal for 90m/24h/7d/30d).
+	// TargetStart is now−7d (product bootstrap goal for 90m/12h/24h/7d).
 	TargetStart time.Time `json:"target_start,omitempty"`
 }
 
@@ -313,12 +316,12 @@ type ChannelMonitorV2Repository interface {
 }
 
 // ChannelMonitorV2BootstrapProductWindow is the longest UI range that must be
-// filled on first upgrade before the bootstrap banner disappears (30d).
-const ChannelMonitorV2BootstrapProductWindow = 30 * 24 * time.Hour
+// filled on first upgrade before the bootstrap banner disappears (7d).
+const ChannelMonitorV2BootstrapProductWindow = 7 * 24 * time.Hour
 
 // ChannelMonitorV2BootstrapProgress builds the optional UI progress payload.
 // now and coveredFrom should be UTC minute-truncated when possible.
-// When history is complete for the 30d product window, returns nil (no banner).
+// When history is complete for the 7d product window, returns nil (no banner).
 func ChannelMonitorV2BootstrapProgress(now, coveredFrom time.Time, hasData bool) *ChannelMonitorV2Bootstrap {
 	now = now.UTC().Truncate(time.Minute)
 	targetStart := now.Add(-ChannelMonitorV2BootstrapProductWindow)
@@ -339,7 +342,7 @@ func ChannelMonitorV2BootstrapProgress(now, coveredFrom time.Time, hasData bool)
 	}
 	coveredFrom = coveredFrom.UTC().Truncate(time.Minute)
 	if !coveredFrom.After(targetStart) {
-		// 30d product windows fully covered; hide progress (90d retention may continue).
+		// 7d product windows fully covered; hide progress (90d retention may continue).
 		return nil
 	}
 	total := now.Sub(targetStart).Seconds()
@@ -354,7 +357,7 @@ func ChannelMonitorV2BootstrapProgress(now, coveredFrom time.Time, hasData bool)
 		done = total
 	}
 	// Round to nearest percent; any non-zero history shows at least 1% so the
-	// bar moves after the first 2h bootstrap tick (2h/30d ≈ 0.3%).
+	// bar moves after the first 2h bootstrap tick (2h/7d ≈ 1.2%).
 	pct := int((done/total)*100 + 0.5)
 	if done > 0 && pct < 1 {
 		pct = 1
@@ -440,27 +443,52 @@ func (s *ChannelMonitorV2Service) UpdateConfig(ctx context.Context, cfg ChannelM
 	return s.repo.UpdateConfig(ctx, cfg, expectedVersion)
 }
 
+// channelMonitorV2LocalOrigin returns 1970-01-01 00:00 in the configured
+// application timezone. Fixed-size buckets are aligned to this instant so
+// 12h boundaries land on local 00:00 / 12:00 and 1d on local 00:00, matching
+// the local natural-day buckets produced by the rollup date_bin origin.
+func channelMonitorV2LocalOrigin() time.Time {
+	return time.Date(1970, 1, 1, 0, 0, 0, 0, timezone.Location())
+}
+
+// channelMonitorV2BucketFloor returns the start of the local-aligned bucket
+// containing t. It mirrors date_bin($1, t, local origin) used by rollups.
+func channelMonitorV2BucketFloor(t time.Time, bucket time.Duration) time.Time {
+	if bucket <= 0 {
+		return t
+	}
+	origin := channelMonitorV2LocalOrigin()
+	elapsed := t.Sub(origin)
+	idx := elapsed / bucket
+	if elapsed < 0 && elapsed%bucket != 0 {
+		idx--
+	}
+	return origin.Add(idx * bucket)
+}
+
 func (s *ChannelMonitorV2Service) ParseFilter(rangeValue string, platforms, models []string, groupIDs []int64) (ChannelMonitorV2Filter, error) {
 	now := s.now().UTC()
 	var window, bucket time.Duration
 	switch strings.TrimSpace(rangeValue) {
 	case "", "90m":
 		rangeValue, window, bucket = "90m", 90*time.Minute, 5*time.Minute
+	case "12h":
+		window, bucket = 12*time.Hour, 30*time.Minute
 	case "24h":
 		window, bucket = 24*time.Hour, time.Hour
 	case "7d":
 		window, bucket = 7*24*time.Hour, 12*time.Hour
-	case "30d":
-		window, bucket = 30*24*time.Hour, 24*time.Hour
 	default:
 		return ChannelMonitorV2Filter{}, fmt.Errorf("%w: %s", ErrChannelMonitorV2InvalidRange, rangeValue)
 	}
 	start, end := now.Add(-window), now
 	if bucket > time.Minute {
-		// Align display windows to a fixed number of whole buckets. The trailing
-		// bucket may point slightly into the future; SQL simply has no future rows,
-		// while the current partial bucket can still be shown and recomputed often.
-		end = now.Truncate(bucket).Add(bucket)
+		// Align display windows to a fixed number of whole buckets in the app
+		// timezone (local natural day / half-day boundaries). The trailing
+		// bucket may point slightly into the future; SQL simply has no future
+		// rows, while the current partial bucket can still be shown and
+		// recomputed often.
+		end = channelMonitorV2BucketFloor(now, bucket).Add(bucket)
 		start = end.Add(-window)
 	}
 	return ChannelMonitorV2Filter{
@@ -751,8 +779,8 @@ func normalizeChannelMonitorV2Config(cfg *ChannelMonitorV2Config) error {
 	if cfg.RefreshIntervalSeconds == 0 {
 		cfg.RefreshIntervalSeconds = 300
 	}
-	if cfg.RefreshIntervalSeconds != 60 && cfg.RefreshIntervalSeconds != 300 {
-		return fmt.Errorf("%w: refresh_interval_seconds must be 60 or 300", ErrChannelMonitorV2InvalidConfig)
+	if cfg.RefreshIntervalSeconds < 30 || cfg.RefreshIntervalSeconds > 3600 {
+		return fmt.Errorf("%w: refresh_interval_seconds must be between 30 and 3600", ErrChannelMonitorV2InvalidConfig)
 	}
 	var err error
 	cfg.GroupIDs, err = normalizeChannelMonitorV2GroupIDs(cfg.GroupIDs)

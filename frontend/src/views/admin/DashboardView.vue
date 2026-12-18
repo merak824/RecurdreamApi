@@ -1,14 +1,48 @@
 <template>
   <AppLayout>
-    <div class="space-y-6">
+    <div class="dashboard-page space-y-6">
       <!-- Loading State -->
       <div v-if="loading" class="flex items-center justify-center py-12">
         <LoadingSpinner />
       </div>
 
       <template v-else-if="stats">
+        <section class="dashboard-hero" aria-labelledby="dashboard-overview-title">
+          <div class="dashboard-hero-copy">
+            <div class="dashboard-eyebrow">
+              <span class="dashboard-live-dot" aria-hidden="true"></span>
+              {{ t('admin.dashboard.controlCenter') }}
+            </div>
+            <h2 id="dashboard-overview-title" class="dashboard-hero-title">
+              {{ t('admin.dashboard.title') }}
+            </h2>
+            <p class="dashboard-hero-description">
+              {{ t('admin.dashboard.description') }}
+            </p>
+            <div class="dashboard-hero-status-row">
+              <span class="dashboard-pool-status" :class="stats.error_accounts > 0 ? 'is-degraded' : 'is-healthy'">
+                <Icon :name="stats.error_accounts > 0 ? 'exclamationTriangle' : 'checkCircle'" size="sm" :stroke-width="2" />
+                <span>{{ stats.error_accounts > 0 ? t('admin.dashboard.poolDegraded', { count: stats.error_accounts }) : t('admin.dashboard.poolOperational', { count: stats.normal_accounts }) }}</span>
+              </span>
+              <span class="dashboard-hero-meta">{{ t('admin.dashboard.todayRequests') }} <strong>{{ formatNumber(stats.today_requests) }}</strong></span>
+            </div>
+            <div class="dashboard-hero-actions">
+              <button type="button" class="dashboard-primary-action" @click="router.push('/admin/channels/monitor')">
+                <Icon name="chart" size="sm" :stroke-width="2" />
+                {{ t('admin.dashboard.monitorChannels') }}
+                <Icon name="arrowRight" size="sm" :stroke-width="2" />
+              </button>
+              <button type="button" class="dashboard-secondary-action" @click="router.push('/admin/accounts')">
+                <Icon name="server" size="sm" :stroke-width="2" />
+                {{ t('admin.dashboard.heroManageAccounts') }}
+              </button>
+            </div>
+          </div>
+
+          <GatewayVisual compact />
+        </section>
         <!-- Row 1: Core Stats -->
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div class="dashboard-metric-grid grid grid-cols-2 gap-4 lg:grid-cols-4">
           <!-- Total API Keys -->
           <div class="card p-4">
             <div class="flex items-center gap-3">
@@ -96,7 +130,7 @@
         </div>
 
         <!-- Row 2: Token Stats -->
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div class="dashboard-metric-grid grid grid-cols-2 gap-4 lg:grid-cols-4">
           <!-- Today Tokens -->
           <div class="card p-4">
             <div class="flex items-center gap-3">
@@ -604,6 +638,7 @@ import type {
 } from '@/types'
 import type { ChartData } from 'chart.js'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import GatewayVisual from '@/components/common/GatewayVisual.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
@@ -1449,4 +1484,288 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.dashboard-page {
+  --dashboard-ink: #e8f3ff;
+  --dashboard-muted: #9bb0c8;
+  --dashboard-accent: #5ce1d4;
+  --dashboard-line: rgba(148, 183, 211, 0.2);
+  position: relative;
+  isolation: isolate;
+}
+
+.dashboard-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(250px, 0.88fr);
+  min-height: 280px;
+  overflow: hidden;
+  border: 1px solid rgba(95, 177, 220, 0.3);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 77% 48%, rgba(18, 120, 153, 0.25), transparent 43%),
+    linear-gradient(112deg, #071522 0%, #0b1f33 54%, #102b43 100%);
+  box-shadow: 0 20px 50px -30px rgba(4, 18, 33, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--dashboard-ink);
+}
+
+.dashboard-hero::before {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(133, 190, 216, 0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(133, 190, 216, 0.045) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(90deg, black, transparent 94%);
+  content: '';
+  pointer-events: none;
+}
+
+.dashboard-hero::after {
+  position: absolute;
+  top: -110px;
+  right: 23%;
+  width: 330px;
+  height: 330px;
+  border: 1px solid rgba(92, 225, 212, 0.1);
+  border-radius: 50%;
+  box-shadow: 0 0 0 38px rgba(92, 225, 212, 0.025), 0 0 0 82px rgba(92, 225, 212, 0.02);
+  content: '';
+  pointer-events: none;
+}
+
+.dashboard-hero-copy {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  padding: 32px 38px;
+}
+
+.dashboard-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #93b5c8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.dashboard-live-dot,
+.dashboard-live-dot::after {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dashboard-accent);
+}
+
+.dashboard-live-dot {
+  position: relative;
+  box-shadow: 0 0 12px rgba(92, 225, 212, 0.8);
+}
+
+.dashboard-live-dot::after {
+  position: absolute;
+  inset: 0;
+  animation: dashboard-pulse 2.2s ease-out infinite;
+  content: '';
+}
+
+.dashboard-hero-title {
+  margin: 17px 0 0;
+  color: #f4faff;
+  font-size: clamp(1.75rem, 3vw, 2.4rem);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+
+.dashboard-hero-description {
+  max-width: 520px;
+  margin: 10px 0 0;
+  color: #a7bbcd;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.dashboard-hero-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 19px;
+}
+
+.dashboard-pool-status,
+.dashboard-hero-meta {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.dashboard-pool-status {
+  padding: 4px 10px;
+  border: 1px solid rgba(92, 225, 212, 0.25);
+  border-radius: 999px;
+  background: rgba(35, 190, 163, 0.1);
+  color: #a4f3df;
+}
+
+.dashboard-pool-status.is-degraded {
+  border-color: rgba(255, 185, 94, 0.34);
+  background: rgba(245, 158, 11, 0.12);
+  color: #ffd69b;
+}
+
+.dashboard-hero-meta {
+  color: #9bb0c8;
+}
+
+.dashboard-hero-meta strong {
+  color: #e5f4ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 23px;
+}
+
+.dashboard-primary-action,
+.dashboard-secondary-action {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  transition: transform 180ms ease, background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dashboard-primary-action {
+  background: linear-gradient(110deg, #69e2d2, #54c9d8);
+  box-shadow: 0 8px 20px rgba(40, 195, 185, 0.18);
+  color: #06212a;
+}
+
+.dashboard-secondary-action {
+  border-color: rgba(151, 184, 205, 0.25);
+  background: rgba(11, 34, 52, 0.64);
+  color: #d5e7f4;
+}
+
+.dashboard-primary-action:hover,
+.dashboard-secondary-action:hover {
+  transform: translateY(-1px);
+}
+
+.dashboard-primary-action:hover {
+  box-shadow: 0 11px 24px rgba(40, 195, 185, 0.28);
+}
+
+.dashboard-secondary-action:hover {
+  border-color: rgba(92, 225, 212, 0.5);
+  background: rgba(27, 61, 79, 0.82);
+}
+
+.dashboard-primary-action:focus-visible,
+.dashboard-secondary-action:focus-visible {
+  outline: 3px solid rgba(92, 225, 212, 0.72);
+  outline-offset: 3px;
+}
+
+
+.dashboard-metric-grid > :deep(.card) {
+  position: relative;
+  min-height: 104px;
+  overflow: hidden;
+  border-color: #e5ebf2;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(255,255,255,0.98), rgba(247,250,253,0.96));
+  box-shadow: 0 7px 22px -18px rgba(20, 50, 83, 0.42);
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dashboard-metric-grid > :deep(.card):hover {
+  transform: translateY(-2px);
+  border-color: #c7d9e8;
+  box-shadow: 0 12px 26px -18px rgba(20, 70, 102, 0.34);
+}
+
+:global(html.dark) .dashboard-metric-grid > :deep(.card) {
+  border-color: rgba(95, 123, 151, 0.24);
+  background: linear-gradient(145deg, rgba(17, 29, 44, 0.96), rgba(13, 23, 37, 0.96));
+  box-shadow: 0 9px 24px -18px rgba(0, 0, 0, 0.84);
+}
+
+:global(html.dark) .dashboard-metric-grid > :deep(.card):hover {
+  border-color: rgba(78, 197, 198, 0.45);
+  box-shadow: 0 14px 28px -18px rgba(12, 195, 183, 0.18);
+}
+
+.dashboard-page :deep(.card) {
+  border-radius: 17px;
+  box-shadow: 0 7px 24px -21px rgba(27, 54, 79, 0.38);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dashboard-page :deep([data-testid='profit-monitor']) {
+  border-color: #dce8f0;
+  background-image: linear-gradient(120deg, rgba(235, 251, 249, 0.58), transparent 44%);
+}
+
+:global(html.dark) .dashboard-page :deep(.card) {
+  border-color: rgba(102, 128, 154, 0.22);
+  background-color: rgba(15, 25, 39, 0.88);
+  box-shadow: 0 10px 28px -24px rgba(0, 0, 0, 0.84);
+}
+
+:global(html.dark) .dashboard-page :deep([data-testid='profit-monitor']) {
+  border-color: rgba(77, 181, 180, 0.3);
+  background-image: linear-gradient(120deg, rgba(18, 97, 99, 0.11), transparent 48%);
+}
+
+@keyframes dashboard-pulse {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(3.2); opacity: 0; }
+}
+
+@media (max-width: 767px) {
+  .dashboard-hero {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: auto;
+  }
+
+  .dashboard-hero-copy {
+    padding: 26px 22px 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .dashboard-hero-copy { padding-right: 17px; padding-left: 17px; }
+  .dashboard-hero-title { font-size: 1.7rem; }
+  .dashboard-hero-actions { align-items: stretch; }
+  .dashboard-primary-action,
+  .dashboard-secondary-action { min-height: 44px; padding: 0 10px; font-size: 11px; }
+  .dashboard-metric-grid { gap: 10px; }
+  .dashboard-metric-grid > :deep(.card) { min-height: 94px; padding: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-live-dot::after,
+  .dashboard-primary-action,
+  .dashboard-secondary-action,
+  .dashboard-metric-grid > :deep(.card) { transition: none; }
+  .dashboard-primary-action:hover,
+  .dashboard-secondary-action:hover,
+  .dashboard-metric-grid > :deep(.card):hover { transform: none; }
+}
 </style>

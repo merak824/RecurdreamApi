@@ -47,3 +47,14 @@ func TestChannelMonitorV2AggregatorAdaptiveChunk(t *testing.T) {
 	require.Greater(t, s.backfillChunk, 30*time.Minute)
 	require.LessOrEqual(t, s.backfillChunk, channelMonitorV2MaxChunkForDepth(now, cursor.Add(-30*time.Minute)))
 }
+
+func TestChannelMonitorV2RecentOverlapFor(t *testing.T) {
+	// Short intervals keep the base 10m window.
+	require.Equal(t, 10*time.Minute, channelMonitorV2RecentOverlapFor(0))
+	require.Equal(t, 10*time.Minute, channelMonitorV2RecentOverlapFor(30*time.Second))
+	require.Equal(t, 10*time.Minute, channelMonitorV2RecentOverlapFor(5*time.Minute))
+	// Longer intervals expand to interval + margin so consecutive ticks never gap.
+	require.Equal(t, 12*time.Minute, channelMonitorV2RecentOverlapFor(10*time.Minute))
+	require.Equal(t, 32*time.Minute, channelMonitorV2RecentOverlapFor(30*time.Minute))
+	require.Equal(t, 62*time.Minute, channelMonitorV2RecentOverlapFor(time.Hour))
+}

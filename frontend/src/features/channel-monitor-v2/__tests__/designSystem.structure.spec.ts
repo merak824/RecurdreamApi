@@ -93,12 +93,11 @@ describe('channel-monitor-v2 design system structure', () => {
     expect(src).toMatch(/max-h-\[min\(40vh/)
   })
 
-  it('admin ChannelMonitorView V2 tab chrome uses project tabs', () => {
+  it('admin ChannelMonitorView uses a single mode selector driving content', () => {
     const src = read('views/admin/ChannelMonitorView.vue')
     expect(src).toContain('page-header')
     expect(src).toContain('page-title')
-    expect(src).toContain('class="tabs')
-    expect(src).toContain('tab-active')
-    expect(src).toContain('MonitorSettingsPanel')
+    expect(src).toContain('MonitorSettingsPanel v-if="!isV1Mode"')
+    expect(src).not.toContain('tablist')
   })
 })

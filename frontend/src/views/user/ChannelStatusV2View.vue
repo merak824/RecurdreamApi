@@ -57,7 +57,7 @@
           </div>
         </header>
 
-        <!-- First-upgrade silent backfill: show until 30d product window is covered -->
+        <!-- First-upgrade silent backfill: show until 7d product window is covered -->
         <div
           v-if="bootstrapActive"
           class="border-b border-blue-100 bg-blue-50/90 px-5 py-3 dark:border-blue-900/40 dark:bg-blue-950/40 sm:px-6"
@@ -250,6 +250,9 @@
           class="h-24 animate-pulse rounded-2xl bg-gray-50 dark:bg-dark-900/30"
         />
       </section>
+      <p v-if="snapshot" class="text-xs text-gray-400 dark:text-dark-400">
+        {{ t('channelMonitorV2.metrics.percentileHint') }}
+      </p>
 
       <div :key="`chart-${displayedRange}`" class="monitor-data relative min-h-[320px]" :class="{ 'monitor-enter': snapshot }">
         <MonitorTrendChart
@@ -523,9 +526,9 @@ const showUserRanking = computed(() => isAdmin.value || !isChannelMonitorUserRan
 
 const ranges = computed(() => [
   { value: '90m' as MonitorRange, label: t('channelMonitorV2.ranges.90m') },
+  { value: '12h' as MonitorRange, label: t('channelMonitorV2.ranges.12h') },
   { value: '24h' as MonitorRange, label: t('channelMonitorV2.ranges.24h') },
   { value: '7d' as MonitorRange, label: t('channelMonitorV2.ranges.7d') },
-  { value: '30d' as MonitorRange, label: t('channelMonitorV2.ranges.30d') },
 ])
 const tabs = computed(() => {
   const items: Array<{ value: Tab; label: string }> = [
@@ -651,7 +654,7 @@ const activeRowsEmpty = computed(() =>
       ? errorRows.value.length === 0
       : userRows.value.length === 0
 )
-/** First-upgrade backfill toward 90m/24h/7d/30d; banner hides when backend omits bootstrap. */
+/** First-upgrade backfill toward 90m/12h/24h/7d; banner hides when backend omits bootstrap. */
 const bootstrapActive = computed(() => Boolean(snapshot.value?.coverage?.bootstrap?.active))
 const bootstrapPercent = computed(() => {
   const raw = snapshot.value?.coverage?.bootstrap?.progress_percent
@@ -671,7 +674,7 @@ function csv(value: unknown) {
   return typeof value === 'string' ? value.split(',').filter(Boolean) : []
 }
 function parseRange(value: unknown): MonitorRange {
-  return ['90m', '24h', '7d', '30d'].includes(String(value)) ? (value as MonitorRange) : '90m'
+  return ['90m', '12h', '24h', '7d'].includes(String(value)) ? (value as MonitorRange) : '90m'
 }
 function parseMatrixGroupBy(value: unknown): MonitorMatrixGroupBy {
   const allowed: MonitorMatrixGroupBy[] = [
@@ -821,7 +824,7 @@ function scheduleAutoRefresh() {
     window.clearInterval(autoRefreshTimer)
     autoRefreshTimer = null
   }
-  // Poll faster while first-upgrade bootstrap is filling 90m→30d so the progress bar moves.
+  // Poll faster while first-upgrade bootstrap is filling 90m→7d so the progress bar moves.
   const seconds = bootstrapActive.value
     ? 10
     : snapshot.value?.config?.refresh_interval_seconds || 300
@@ -829,7 +832,7 @@ function scheduleAutoRefresh() {
     if (!loading.value && !refreshing.value) {
       void reload(true)
     }
-  }, Math.max(bootstrapActive.value ? 10 : 60, seconds) * 1000)
+  }, Math.max(bootstrapActive.value ? 10 : 30, seconds) * 1000)
 }
 function drillModel(row: MonitorModelRow) {
   filter.value.platforms = [row.platform]

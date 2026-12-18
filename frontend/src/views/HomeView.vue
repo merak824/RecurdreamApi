@@ -152,61 +152,46 @@
     </header>
 
     <main id="top" class="home-hero">
-      <div class="model-row" aria-label="支持的模型">
-        <span class="model-chip"><span class="model-logo" style="--chip-color:#67e8d2"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Sol</span>
-        <span class="model-chip"><span class="model-logo round" style="--chip-color:#55b8ff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Terra</span>
-        <span class="model-chip"><span class="model-logo" style="--chip-color:#8a9cff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Luna</span>
-        <span class="model-chip"><span class="model-logo round" style="--chip-color:#a879f4;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-image-2</span>
-        <span class="model-chip"><span class="model-logo" style="--chip-color:#ef906d;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Fable 5</span>
-        <span class="model-chip"><span class="model-logo round" style="--chip-color:#f29b76;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Opus 4.8</span>
-        <span class="model-chip"><span class="model-logo" style="--chip-color:#f7b18f;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Sonnet 5</span>
+      <div class="hero-ambient" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="hero-models" aria-label="支持的模型">
+        <span class="hero-model-label">CONNECTED MODELS</span>
+        <div class="model-row">
+          <span class="model-chip"><span class="model-logo" style="--chip-color:#67e8d2"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Sol</span>
+          <span class="model-chip"><span class="model-logo round" style="--chip-color:#55b8ff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Terra</span>
+          <span class="model-chip"><span class="model-logo" style="--chip-color:#8a9cff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-5.6 Luna</span>
+          <span class="model-chip"><span class="model-logo round" style="--chip-color:#a879f4;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-openai-mark" /></svg></span>GPT-image-2</span>
+          <span class="model-chip"><span class="model-logo" style="--chip-color:#ef906d;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Fable 5</span>
+          <span class="model-chip"><span class="model-logo round" style="--chip-color:#f29b76;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Opus 4.8</span>
+          <span class="model-chip"><span class="model-logo" style="--chip-color:#f7b18f;--chip-ink:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#home-claude-mark" /></svg></span>Claude Sonnet 5</span>
+        </div>
       </div>
-
-      <p class="brand-title">{{ siteName }}</p>
-      <h1>双模型智能中转站</h1>
-      <p class="description">
-        一个 API Key，稳定连接 GPT 与 Claude。<br />
-        统一接口、透明计费，调用过程简单清晰。<br />
-        为个人开发者和团队提供可靠的 AI 基础服务。
-      </p>
-
-      <div class="terminal" aria-label="API 接入地址">
-        <span class="terminal-prompt">$</span>
-        <span class="terminal-runtime">{{ typewriterText }}</span>
-        <span class="cursor" aria-hidden="true"></span>
+      <div class="hero-main">
+        <div class="hero-copy">
+          <p class="hero-eyebrow"><span class="eyebrow-pulse"></span> ONE GATEWAY. EVERY MODEL.</p>
+          <p class="brand-title">{{ siteName }}</p>
+          <h1>让每一次 AI 调用<br /><span>直达灵感。</span></h1>
+          <p class="description">一个 API Key，稳定连接 GPT 与 Claude。<br />统一接口、透明计费，为开发者和团队提供可靠的 AI 基础服务。</p>
+          <div class="terminal" aria-label="API 接入地址"><span class="terminal-prompt">$</span><span class="terminal-runtime">{{ typewriterText }}</span><span class="cursor" aria-hidden="true"></span></div>
+          <div class="actions">
+            <router-link class="button button-primary" :to="isAuthenticated ? dashboardPath : '/login'" @pointerenter="prefetchLoginPage" @focus="prefetchLoginPage" @click.capture="handlePrimaryNavigation">开始使用 <span aria-hidden="true">↗</span></router-link>
+            <a class="button button-secondary" :href="docUrl" target="_blank" rel="noopener noreferrer">查看接入文档 <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="hero-proof"><span class="proof-dot"></span> 多协议兼容 <i></i> 实时流式响应 <i></i> 稳定高速连接</div>
+        </div>
+        <div class="hero-visual-panel">
+          <GatewayVisual compact />
+          <div class="visual-caption"><span class="caption-live"></span><span><b>GATEWAY ONLINE</b><small>SECURE ROUTING · LOW LATENCY</small></span><span class="caption-ping">24<span>ms</span></span></div>
+        </div>
       </div>
-
-      <div class="actions">
-        <router-link
-          class="button button-primary"
-          :to="isAuthenticated ? dashboardPath : '/login'"
-          @pointerenter="prefetchLoginPage"
-          @focus="prefetchLoginPage"
-          @click.capture="handlePrimaryNavigation"
-        >
-          开始使用
-        </router-link>
-        <a class="button button-secondary" :href="docUrl" target="_blank" rel="noopener noreferrer">接入文档</a>
-      </div>
-
       <section class="metrics" aria-label="平台能力">
-        <article class="metric metric-uptime">
-          <span class="uptime-title">本站已稳定运行</span>
-          <strong class="metric-value"><span>{{ runtime.days }}</span><small>天</small></strong>
-          <span class="runtime-compact" aria-label="当前运行时长">
-            <span><b>{{ runtime.hours }}</b>H</span>
-            <span><b>{{ runtime.minutes }}</b>M</span>
-            <span><b>{{ runtime.seconds }}</b>S</span>
-          </span>
-        </article>
+        <article class="metric metric-uptime"><span class="uptime-title">本站已稳定运行</span><strong class="metric-value"><span>{{ runtime.days }}</span><small>天</small></strong><span class="runtime-compact" aria-label="当前运行时长"><span><b>{{ runtime.hours }}</b>H</span><span><b>{{ runtime.minutes }}</b>M</span><span><b>{{ runtime.seconds }}</b>S</span></span></article>
         <article class="metric"><Icon name="cube" size="lg" class="metric-icon" /><strong class="metric-value">02</strong><span class="metric-label">模型提供商</span></article>
         <article class="metric"><Icon name="key" size="lg" class="metric-icon" /><strong class="metric-value">01</strong><span class="metric-label">统一 API Key</span></article>
-        <article class="metric"><Icon name="chart" size="lg" class="metric-icon" /><strong class="metric-value">24</strong><span class="metric-label">小时持续服务</span></article>
+        <article class="metric"><Icon name="chart" size="lg" class="metric-icon" /><strong class="metric-value">24<span class="metric-unit">/7</span></strong><span class="metric-label">持续稳定服务</span></article>
         <article class="metric"><Icon name="sync" size="lg" class="metric-icon" /><strong class="metric-value">02</strong><span class="metric-label">兼容协议</span></article>
         <article class="metric"><Icon name="cloud" size="lg" class="metric-icon" /><strong class="metric-value compact">SSE</strong><span class="metric-label">流式响应</span></article>
       </section>
     </main>
-
     <section id="status" class="content-section status-section" aria-labelledby="status-title">
       <div class="section-inner">
         <header class="section-header reveal">
@@ -363,6 +348,7 @@
 </template>
 
 <script setup lang="ts">
+import GatewayVisual from '@/components/common/GatewayVisual.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -1078,4 +1064,65 @@ onBeforeUnmount(() => {
   .motion-ready .reveal,
   .motion-ready .reveal-card { opacity: 1; transform: none; }
 }
+
+/* Reimagined gateway landing: cinematic dark canvas, clear hierarchy, live routing visual. */
+.home-page { --text: #edf5ff; --text-2: #a7bad0; --text-3: #8297ad; --line: rgba(143,181,219,.16); --surface: rgba(11,23,40,.78); background: #06101c; color: #edf5ff; }
+.home-page::before { opacity: .42; background-image: linear-gradient(rgba(111,164,205,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(111,164,205,.08) 1px,transparent 1px); background-size: 54px 54px; mask-image: linear-gradient(to bottom,#000,transparent 82%); }
+.site-header { border-color: rgba(155,194,228,.12); background: rgba(5,14,25,.72);  }
+.nav-links a { color: #a7bad0; }
+.nav-links a:hover { color: #e8f7ff; }
+.home-hero { position: relative; isolation: isolate; width: min(1240px,calc(100% - 64px)); height: auto; min-height: 0; margin: 0 auto; padding: 42px 0 34px; overflow: hidden; }
+.hero-ambient { position:absolute; z-index:-1; inset:0; overflow:hidden; pointer-events:none; }
+.hero-ambient span { position:absolute; display:block; width:410px; aspect-ratio:1; border-radius:50%; filter:blur(100px); opacity:.16; animation: ambient-drift 12s ease-in-out infinite alternate; }
+.hero-ambient span:nth-child(1) { top:40px; right:4%; background:#1788ff; }
+.hero-ambient span:nth-child(2) { top:240px; left:3%; width:290px; background:#00d8c4; animation-delay:-4s; }
+.hero-ambient span:nth-child(3) { right:30%; bottom:0; width:240px; background:#8055ff; animation-delay:-7s; }
+@keyframes ambient-drift { to { transform:translate3d(24px,-18px,0) scale(1.12); } }
+.hero-models { display:flex; align-items:center; gap:20px; border-bottom:1px solid var(--line); padding:0 0 18px; }
+.hero-model-label { flex:0 0 auto; color:#71879d; font:600 9px/1.4 "SFMono-Regular",Consolas,monospace; letter-spacing:.17em; }
+.model-row { display:flex; min-width:0; flex-wrap:wrap; justify-content:flex-start; gap:7px; animation:none; }
+.model-chip { min-height:30px; padding:4px 10px 4px 6px; border:1px solid rgba(151,184,215,.14); border-radius:999px; background:rgba(12,27,44,.62); color:#c3d2e2; font-size:10px; }
+.model-logo { width:19px; height:19px; }
+.hero-main { position:relative; display:grid; min-height:430px; grid-template-columns:minmax(0,1fr) minmax(390px,.94fr); align-items:center; gap:34px; padding:24px 0 10px; }
+.hero-copy { position:relative; z-index:1; max-width:610px; text-align:left; }
+.hero-eyebrow { display:flex; align-items:center; gap:9px; margin:0 0 18px; color:#7fa4c2; font:600 10px/1.4 "SFMono-Regular",Consolas,monospace; letter-spacing:.2em; }
+.eyebrow-pulse,.proof-dot,.caption-live { display:inline-block; width:7px; height:7px; border-radius:50%; background:#47e4ca; box-shadow:0 0 13px #47e4ca; }
+.brand-title { margin:0 0 13px; background:linear-gradient(95deg,#61e8d4,#65aaff 54%,#c2a1ff); background-clip:text; color:transparent; font-size:clamp(26px,3vw,39px); font-weight:720; letter-spacing:-.04em; line-height:1.12; animation:enter .62s .05s ease-out both; }
+.home-hero h1 { margin:0; color:#f1f7ff; font-size:clamp(42px,5vw,67px); font-weight:730; letter-spacing:-.065em; line-height:1.12; text-align:left; animation:enter .64s .09s ease-out both; }
+.home-hero h1 span { color:#9eb8d0; }
+.description { max-width:510px; margin:22px 0 0; color:#a6b9cb; font-size:15px; line-height:1.9; text-align:left; }
+.terminal { display:inline-flex; width:auto; max-width:100%; min-height:43px; align-items:center; gap:10px; margin-top:24px; padding:0 14px; border:1px solid rgba(94,178,227,.2); border-radius:10px; background:rgba(5,16,29,.78); color:#c4e8f1; font-size:12px; box-shadow:inset 0 1px rgba(255,255,255,.025),0 10px 28px rgba(0,0,0,.16); }
+.actions { justify-content:flex-start; gap:11px; margin-top:19px; }
+.button { min-height:46px; border-radius:10px; padding:0 19px; font-size:13px; }
+.button-primary { border:1px solid rgba(107,240,221,.5); background:linear-gradient(110deg,#38bda9,#2583ba); box-shadow:0 8px 28px rgba(40,186,187,.2); }
+.button-primary:hover { transform:translateY(-2px); box-shadow:0 12px 34px rgba(40,186,187,.32); }
+.button-secondary { border:1px solid rgba(158,190,222,.2); background:rgba(14,29,46,.68); color:#d5e4f2; }
+.hero-proof { display:flex; flex-wrap:wrap; align-items:center; gap:11px; margin-top:22px; color:#8297ab; font-size:10px; }
+.hero-proof i { width:3px; height:3px; border-radius:50%; background:#3d607d; }
+.proof-dot { width:5px; height:5px; }
+.hero-visual-panel { position:relative; min-width:0; min-height:390px; border:1px solid rgba(124,173,213,.15); border-radius:24px; background:radial-gradient(ellipse at 50% 42%,rgba(34,110,154,.18),transparent 63%),linear-gradient(145deg,rgba(16,35,55,.76),rgba(6,17,30,.7)); box-shadow:0 30px 90px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.04); overflow:hidden; }
+.hero-visual-panel::before { position:absolute; inset:0; content:""; pointer-events:none; background:linear-gradient(115deg,transparent 10%,rgba(107,222,231,.045) 48%,transparent 62%); transform:translateX(-100%); animation:panel-scan 7s ease-in-out infinite; }
+@keyframes panel-scan { 55%,100% { transform:translateX(100%); } }
+.hero-visual-panel > .gateway-visual { position:absolute; inset:0; opacity:1; }
+.visual-caption { position:absolute; right:17px; bottom:16px; left:17px; display:flex; min-height:54px; align-items:center; gap:10px; padding:0 14px; border:1px solid rgba(145,188,220,.13); border-radius:12px; background:rgba(5,15,27,.92); }
+.caption-live { width:6px; height:6px; flex:0 0 auto; }
+.visual-caption b,.visual-caption small { display:block; font-family:"SFMono-Regular",Consolas,monospace; }
+.visual-caption b { color:#bdeee6; font-size:9px; letter-spacing:.12em; }
+.visual-caption small { margin-top:4px; color:#71899e; font-size:8px; letter-spacing:.08em; }
+.caption-ping { margin-left:auto; color:#e1f8ff; font:600 17px/1 "SFMono-Regular",Consolas,monospace; }
+.caption-ping span { margin-left:3px; color:#8097ab; font-size:9px; }
+.metrics { display:grid; width:100%; max-width:none; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin-top:14px; }
+.metric { position:relative; min-height:100px; align-items:flex-start; justify-content:center; gap:5px; border:1px solid rgba(142,178,210,.13); border-radius:13px; background:linear-gradient(145deg,rgba(17,34,52,.72),rgba(9,22,36,.72)); padding:15px 16px; text-align:left; }
+.metric::after { position:absolute; top:0; left:16px; width:28px; height:1px; content:""; background:linear-gradient(90deg,#4fdcc9,transparent); opacity:.6; }
+.metric-icon { color:#64d8d1; }
+.metric-value { color:#ecf7ff; font-size:26px; }
+.metric-unit { color:#7f9ab0; font-size:12px; }
+.metric-label,.uptime-title { color:#8299ad; font-size:10px; }
+.metric-uptime { display:grid; grid-template-columns:1fr auto; align-content:center; }
+.metric-uptime .uptime-title { grid-column:1/-1; }
+.metric-uptime .runtime-compact { grid-column:1/-1; }
+@media (min-width:1600px) { .home-hero { padding-top:50px; } }
+@media (max-width:1050px) { .home-hero { width:min(calc(100% - 40px),900px); } .hero-main { grid-template-columns:minmax(0,1fr) minmax(320px,.85fr); gap:18px; } .hero-visual-panel { min-height:350px; } .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:720px) { .home-hero { width:calc(100% - 28px); height:auto; min-height:0; padding:20px 0 28px; } .hero-models { display:block; padding-bottom:13px; } .hero-model-label { display:block; margin-bottom:10px; } .model-row { flex-wrap:nowrap; overflow-x:auto; padding-bottom:5px; scrollbar-width:none; } .model-row::-webkit-scrollbar { display:none; } .model-chip { flex:0 0 auto; } .hero-main { display:flex; min-height:0; flex-direction:column; align-items:stretch; gap:14px; padding:30px 0 8px; } .hero-copy { max-width:none; } .hero-eyebrow { margin-bottom:13px; font-size:9px; } .brand-title { margin:0 0 10px; font-size:30px; } .home-hero h1 { font-size:clamp(41px,11vw,56px); } .description { margin-top:16px; font-size:13px; line-height:1.8; } .terminal { margin-top:17px; font-size:10px; } .actions { gap:8px; margin-top:14px; } .button { min-height:44px; padding:0 13px; font-size:12px; } .hero-proof { gap:7px; margin-top:15px; font-size:9px; } .hero-visual-panel { min-height:300px; border-radius:18px; } .visual-caption { right:10px; bottom:10px; left:10px; } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:10px; } .metric { min-height:88px; padding:12px; } .metric-value { font-size:22px; } }
+@media (prefers-reduced-motion:reduce) { .hero-ambient span,.hero-visual-panel::before { animation:none !important; } }
 </style>

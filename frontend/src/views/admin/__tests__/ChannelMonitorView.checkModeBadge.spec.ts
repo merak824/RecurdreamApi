@@ -8,10 +8,15 @@ import ChannelMonitorView from '@/views/admin/ChannelMonitorView.vue'
 // P2-7(d)：provider 徽章旁并列 check_mode 徽章，三种检测模式一眼可分
 // （quota 系 = 账号配额数据源，probe = 纯探活）。
 
-const { listMonitors } = vi.hoisted(() => ({ listMonitors: vi.fn() }))
+const { listMonitors, isV1Mode, updateSettings, refreshPublicSettings } = vi.hoisted(() => ({
+  listMonitors: vi.fn(),
+  isV1Mode: vi.fn(() => true),
+  updateSettings: vi.fn(),
+  refreshPublicSettings: vi.fn(),
+}))
 
 vi.mock('@/utils/featureFlags', () => ({
-  isChannelMonitorV1Mode: () => true,
+  isChannelMonitorV1Mode: isV1Mode,
   isChannelMonitorV2Mode: () => false,
   getChannelMonitorMode: () => 'v1' as const,
 }))
@@ -22,6 +27,7 @@ vi.mock('@/features/channel-monitor-v2/MonitorSettingsPanel.vue', () => ({
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
+    settings: { updateSettings },
     channelMonitor: {
       list: listMonitors,
       duplicate: vi.fn(),
@@ -33,7 +39,7 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }),
+  useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn(), fetchPublicSettings: refreshPublicSettings }),
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -99,6 +105,7 @@ function mountView() {
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
+        RouterLink: { template: '<a><slot /></a>' },
         TablePageLayout: TablePageLayoutStub,
         DataTable: DataTableStub,
         MonitorFiltersBar: true,
@@ -120,6 +127,48 @@ describe('ChannelMonitorView check-mode badge', () => {
   beforeEach(() => {
     localStorage.clear()
     listMonitors.mockReset()
+    updateSettings.mockReset().mockResolvedValue({})
+    refreshPublicSettings.mockReset().mockResolvedValue({})
+    isV1Mode.mockReturnValue(true)
+  })
+
+  it('shows an explicit global V1/V2 mode selector', async () => {
+    isV1Mode.mockReturnValue(false)
+    listMonitors.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('channelMonitorV2.admin.modeLabel')
+    expect(wrapper.text()).toContain('channelMonitorV2.admin.modeV1')
+    expect(wrapper.text()).toContain('channelMonitorV2.admin.modeV2')
+    // 单一选择器直接驱动内容：选中 V2 只展示 V2 配置，不再有第二排标签。
+    expect(wrapper.find('[data-testid="v2-settings"]').exists()).toBe(true)
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the V1 probe list when V1 mode is selected', async () => {
+    listMonitors.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="v2-settings"]').exists()).toBe(false)
+    expect(listMonitors).toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it.each([

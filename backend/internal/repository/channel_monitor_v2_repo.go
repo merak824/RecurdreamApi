@@ -744,38 +744,46 @@ func (r *channelMonitorV2Repository) GetErrors(ctx context.Context, filter servi
 }
 
 func (r *channelMonitorV2Repository) loadErrorDetails(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config) (map[string][]service.ChannelMonitorV2ErrorDetail, error) {
-	conditions := []string{
-		"current_error.created_at >= $1",
-		"current_error.created_at < $2",
-		"NOT current_error.is_count_tokens",
-		"(COALESCE(current_error.status_code, 0) >= 400 OR current_error.error_type = 'cyber_policy')",
-		`(NULLIF(current_error.request_id, '') IS NULL OR NOT EXISTS (
-				SELECT 1 FROM ops_error_logs newer
-				WHERE newer.request_id = current_error.request_id
-				  AND NOT newer.is_count_tokens
-				  AND (COALESCE(newer.status_code, 0) >= 400 OR newer.error_type = 'cyber_policy')
-				  AND (newer.created_at, newer.id) > (current_error.created_at, current_error.id)
-		))`,
-	}
+	// Dedup latest error per request_id in a single CTE pass (same semantics as the
+	// aggregation SQL) instead of a correlated NOT EXISTS per raw error row.
 	args := []any{filter.Start, filter.End}
+	outerConditions := make([]string, 0, 2)
 	platforms := channelMonitorV2EnabledPlatforms(cfg)
 	if len(filter.Platforms) > 0 {
 		platforms = intersectStrings(platforms, filter.Platforms)
 	}
 	if len(platforms) > 0 {
 		args = append(args, pq.Array(platforms))
-		conditions = append(conditions, fmt.Sprintf("lower(COALESCE(NULLIF(TRIM(current_error.platform), ''), 'unknown')) = ANY($%d)", len(args)))
+		outerConditions = append(outerConditions, fmt.Sprintf("lower(COALESCE(NULLIF(TRIM(current_error.platform), ''), 'unknown')) = ANY($%d)", len(args)))
 	} else {
-		conditions = append(conditions, "FALSE")
+		outerConditions = append(outerConditions, "FALSE")
 	}
 	groups, groupScopeEmpty := channelMonitorV2ScopedGroupIDs(filter, cfg)
 	if groupScopeEmpty {
-		conditions = append(conditions, "FALSE")
+		outerConditions = append(outerConditions, "FALSE")
 	} else if len(groups) > 0 {
 		args = append(args, pq.Array(groups))
-		conditions = append(conditions, fmt.Sprintf("COALESCE(current_error.group_id, 0) = ANY($%d)", len(args)))
+		outerConditions = append(outerConditions, fmt.Sprintf("COALESCE(current_error.group_id, 0) = ANY($%d)", len(args)))
 	}
-	query := `SELECT
+	query := `WITH dedup AS (
+			SELECT DISTINCT ON (COALESCE(NULLIF(current_error.request_id, ''), 'error:' || current_error.id::text))
+				current_error.*
+			FROM ops_error_logs current_error
+			WHERE current_error.created_at >= $1 AND current_error.created_at < $2
+			  AND NOT current_error.is_count_tokens
+			  AND (COALESCE(current_error.status_code, 0) >= 400 OR current_error.error_type = 'cyber_policy')
+			  AND (
+			    NULLIF(current_error.request_id, '') IS NULL
+			    OR NOT EXISTS (
+			      SELECT 1 FROM usage_logs ul
+			      WHERE ul.request_id = current_error.request_id
+			        AND ` + channelMonitorV2SuccessFilterUL + `
+			    )
+			  )
+			ORDER BY COALESCE(NULLIF(current_error.request_id, ''), 'error:' || current_error.id::text),
+				current_error.created_at DESC, current_error.id DESC
+		)
+		SELECT
 			lower(COALESCE(NULLIF(TRIM(current_error.platform), ''), 'unknown')) AS platform,
 			COALESCE(current_error.group_id, 0) AS group_id,
 			COALESCE(NULLIF(TRIM(current_error.requested_model), ''), NULLIF(TRIM(current_error.model), ''), 'unknown') AS model,
@@ -786,8 +794,8 @@ func (r *channelMonitorV2Repository) loadErrorDetails(ctx context.Context, filte
 			COALESCE(current_error.upstream_status_code, 0) AS upstream_status_code,
 			LEFT(COALESCE(NULLIF(current_error.upstream_error_message, ''), NULLIF(current_error.error_message, ''), NULLIF(current_error.upstream_error_detail, ''), NULLIF(current_error.error_body, ''), current_error.error_type, ''), 600) AS message,
 			COUNT(*) AS count
-		FROM ops_error_logs current_error
-		WHERE ` + strings.Join(conditions, " AND ") + `
+		FROM dedup current_error
+		WHERE ` + strings.Join(outerConditions, " AND ") + `
 		GROUP BY 1,2,3,4,5,6,7,8,9
 		ORDER BY count DESC
 		LIMIT 400`
@@ -1114,7 +1122,7 @@ func channelMonitorV2HistoryCoverageComplete(coverageStart, filterStart time.Tim
 func channelMonitorV2FixedBucketSeconds(filter service.ChannelMonitorV2Filter) int {
 	seconds := int(filter.Bucket.Seconds())
 	switch seconds {
-	case 300, 3600, 43200, 86400:
+	case 300, 1800, 3600, 43200, 86400:
 		return seconds
 	default:
 		return 0
@@ -1347,7 +1355,7 @@ func (a *metricAccumulator) metric(minutes float64, admin bool) service.ChannelM
 	if minutes <= 0 {
 		minutes = 1
 	}
-	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
+	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, CacheRateAvailable: denom > 0, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
 	if requests > 0 {
 		m.ErrorRate = float64(a.errors) / float64(requests)
 		m.SuccessRate = float64(a.success) / float64(requests)

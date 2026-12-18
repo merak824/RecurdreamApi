@@ -83,8 +83,8 @@
             </strong>
             <div class="pulse-track grid items-stretch" :style="pulseStyle">
               <span
-                v-for="slot in entry.slots"
-                :key="slot.start"
+                v-for="(slot, slotIndex) in entry.slots"
+                :key="slot.start || `pad-${slotIndex}`"
                 class="pulse-cell relative rounded-sm border-0 p-0 outline-offset-1"
                 :class="[
                   slot.bucket ? cellClass(slot.bucket.health, slot.bucket.metrics.request_count) : 'health-unknown',
@@ -92,8 +92,8 @@
                 ]"
                 tabindex="0"
                 role="img"
-                :title="slot.bucket ? bucketTooltip(slot.bucket) : t('channelMonitorV2.matrix.noTrafficAt', { time: formatBucketRange(slot.start) })"
-                :aria-label="slot.bucket ? bucketTooltip(slot.bucket) : t('channelMonitorV2.matrix.noTrafficAt', { time: formatBucketRange(slot.start) })"
+                :title="slot.bucket ? bucketTooltip(slot.bucket, slot.start) : emptyCellTitle(slot)"
+                :aria-label="slot.bucket ? bucketTooltip(slot.bucket, slot.start) : emptyCellTitle(slot)"
                 @mouseenter="showTooltip($event, slot)"
                 @mousemove="moveTooltip($event)"
                 @mouseleave="hideTooltip"
@@ -102,7 +102,7 @@
               >
                 <span class="pulse-tooltip" role="tooltip">
                   <template v-if="slot.bucket">
-                    <span class="pulse-tooltip-line pulse-tooltip-title">{{ formatBucketRange(slot.start) }}</span>
+                    <span class="pulse-tooltip-line pulse-tooltip-title">{{ slotTimeLabelFor(slot) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.matrix.scoreLine', { score: formatScore(slot.bucket.health) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: successRate(slot.bucket.metrics) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(slot.bucket.metrics.ttft) }) }}</span>
@@ -113,8 +113,8 @@
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(slot.bucket.metrics.duration) }) }}</span>
                   </template>
                   <template v-else>
-                    <span class="pulse-tooltip-line pulse-tooltip-title">{{ formatBucketRange(slot.start) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.matrix.noTraffic') }}</span>
+                    <span v-if="slotTimeLabelFor(slot)" class="pulse-tooltip-line pulse-tooltip-title">{{ slotTimeLabelFor(slot) }}</span>
+                    <span class="pulse-tooltip-line">{{ slot.start ? t('channelMonitorV2.matrix.noTraffic') : t('channelMonitorV2.cards.status.unknown') }}</span>
                   </template>
                 </span>
               </span>
@@ -213,6 +213,7 @@ const props = withDefaults(
 )
 
 type AlignedSlot = { start: string; bucket?: MonitorMatrixBucket }
+type AxisSlot = { start: string; pad: boolean }
 
 const floatingTooltip = reactive({
   visible: false,
@@ -226,14 +227,58 @@ const zoom = ref<ZoomState>(resetZoom())
 const zoomed = computed(() => isZoomed(zoom.value))
 
 const allBucketStarts = computed(() => monitorBucketStarts(props.coverage))
-/** Visible bucket window after X zoom (cursor-centered), not always the tail. */
-const bucketStarts = computed(() => sliceByZoom(allBucketStarts.value, zoom.value))
+const bucketMs = computed(() => Math.max(60, props.coverage.bucket_seconds || 300) * 1000)
+const dataThroughMs = computed(() => Date.parse(props.coverage.data_through || ''))
+const updatedFormatter = computed(() => new Intl.DateTimeFormat(locale.value || undefined, {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}))
+// A bucket whose end is still past data_through is the rolling in-progress
+// bucket: show when it was last refreshed instead of a range until it closes.
+function slotTimeLabel(start: string, rangeLabel: string): string {
+  if (!rangeLabel) return ''
+  const startMs = Date.parse(start)
+  if (Number.isFinite(dataThroughMs.value) && Number.isFinite(startMs) && startMs + bucketMs.value > dataThroughMs.value) {
+    return t('channelMonitorV2.updatedTo', { time: updatedFormatter.value.format(dataThroughMs.value) })
+  }
+  return rangeLabel
+}
+function bucketRangeLabel(start: string): string {
+  return slotTimeLabel(start, formatBucketRange(start))
+}
+function slotTimeLabelFor(slot: AlignedSlot): string {
+  if (!slot.start) return ''
+  return bucketRangeLabel(slot.start)
+}
+// Fixed slot count, matching the cards view: latest bucket with data sits at
+// the right edge; trailing empty/future slots are replaced by left padding so
+// the shared time axis keeps its column count and rows stay aligned.
+const allAxisSlots = computed<AxisSlot[]>(() => {
+  const starts = allBucketStarts.value
+  if (!starts.length) return []
+  const indexByKey = new Map<string, number>()
+  starts.forEach((start, index) => indexByKey.set(new Date(start).toISOString(), index))
+  let lastWithData = -1
+  for (const row of props.rows) {
+    for (const bucket of row.buckets || []) {
+      const key = new Date(bucket.bucket_start).toISOString()
+      const index = indexByKey.get(key)
+      if (index != null && index > lastWithData) lastWithData = index
+    }
+  }
+  // No traffic in the window: keep every slot as an unknown placeholder.
+  if (lastWithData < 0) return starts.map(start => ({ start, pad: false }))
+  const pad = starts.length - 1 - lastWithData
+  const padding: AxisSlot[] = Array.from({ length: pad }, () => ({ start: '', pad: true }))
+  return [...padding, ...starts.slice(0, lastWithData + 1).map(start => ({ start, pad: false }))]
+})
+/** Visible slots after X zoom (cursor-centered), not always the tail. */
+const visibleAxisSlots = computed(() => sliceByZoom(allAxisSlots.value, zoom.value))
 const tableStyle = computed(() => ({
-  '--bucket-count': String(Math.max(1, bucketStarts.value.length)),
+  '--bucket-count': String(Math.max(1, visibleAxisSlots.value.length)),
   minWidth: zoomed.value ? `calc(260px + ${pulseMinWidth.value})` : '0',
 }))
 const pulseMinWidth = computed(() => {
-  const count = Math.max(1, bucketStarts.value.length)
+  const count = Math.max(1, visibleAxisSlots.value.length)
   if (!zoomed.value) return '0px'
   // Zoom in = fewer columns + wider min cell (span shrinks → intensity grows).
   const intensity = Math.min(12, Math.round((1 - zoom.value.span) / 0.08))
@@ -242,7 +287,7 @@ const pulseMinWidth = computed(() => {
   return `${count * width + Math.max(0, count - 1) * gap}px`
 })
 const pulseStyle = computed(() => {
-  const count = Math.max(1, bucketStarts.value.length)
+  const count = Math.max(1, visibleAxisSlots.value.length)
   const intensity = zoomed.value ? Math.min(12, Math.round((1 - zoom.value.span) / 0.08)) : 0
   const gapPx = !zoomed.value ? (count > 24 ? 1 : 2) : intensity >= 4 ? 3 : 2
   const heightPx = 16
@@ -255,12 +300,17 @@ const pulseStyle = computed(() => {
     minWidth: pulseMinWidth.value,
   }
 })
-const axisStart = computed(() =>
-  bucketStarts.value.length ? formatAxisTime(bucketStarts.value[0]) : '时间脉冲'
-)
-const axisEnd = computed(() =>
-  bucketStarts.value.length ? formatAxisTime(bucketStarts.value[bucketStarts.value.length - 1]) : ''
-)
+const axisStart = computed(() => {
+  const first = visibleAxisSlots.value.find(slot => !slot.pad)
+  return first ? formatAxisTime(first.start) : '时间脉冲'
+})
+const axisEnd = computed(() => {
+  for (let i = visibleAxisSlots.value.length - 1; i >= 0; i -= 1) {
+    const slot = visibleAxisSlots.value[i]
+    if (!slot.pad) return formatAxisTime(slot.start)
+  }
+  return ''
+})
 const bucketLabel = computed(() => {
   const minutes = props.coverage.bucket_seconds / 60
   if (minutes < 60) return t('channelMonitorV2.bucket.minutes', { count: minutes })
@@ -269,23 +319,19 @@ const bucketLabel = computed(() => {
   return t('channelMonitorV2.bucket.days', { count: hours / 24 })
 })
 
-/** Shared ISO start → column index for the visible window (rebuilt when zoom/coverage changes). */
-const bucketStartIndex = computed(() => {
-  const map = new Map<string, number>()
-  bucketStarts.value.forEach((start, index) => map.set(start, index))
-  return map
-})
-
 /** Pre-aligned sparse slots per row so wheel zoom does not rebuild Maps every paint. */
 const alignedRows = computed(() => {
-  const starts = bucketStarts.value
-  const indexByStart = bucketStartIndex.value
+  const axis = visibleAxisSlots.value
+  const indexByStart = new Map<string, number>()
+  axis.forEach((slot, index) => {
+    if (!slot.pad) indexByStart.set(new Date(slot.start).toISOString(), index)
+  })
   return props.rows.map((row) => {
-    const slots: AlignedSlot[] = starts.map((start) => ({ start }))
+    const slots: AlignedSlot[] = axis.map(slot => (slot.pad ? { start: '' } : { start: slot.start }))
     for (const bucket of row.buckets || []) {
       const key = new Date(bucket.bucket_start).toISOString()
       const index = indexByStart.get(key)
-      if (index != null) slots[index] = { start: starts[index], bucket }
+      if (index != null) slots[index] = { start: axis[index].start, bucket }
     }
     return { row, slots }
   })
@@ -355,14 +401,14 @@ function formatScore(health: MonitorHealth): string {
   return `${Math.round(score)}`
 }
 
-function bucketTooltip(bucket: MonitorMatrixBucket): string {
-  return bucketTooltipLines(bucket).join('\n')
+function bucketTooltip(bucket: MonitorMatrixBucket, start: string): string {
+  return bucketTooltipLines(bucket, start).join('\n')
 }
 
-function bucketTooltipLines(bucket: MonitorMatrixBucket): string[] {
+function bucketTooltipLines(bucket: MonitorMatrixBucket, start?: string): string[] {
   const metrics = bucket.metrics
   const lines = [
-    formatBucketRange(bucket.bucket_start),
+    bucketRangeLabel(start || bucket.bucket_start),
     t('channelMonitorV2.matrix.scoreLine', { score: formatScore(bucket.health) }),
     t('channelMonitorV2.metrics.successRateValue', { value: successRate(metrics) }),
     t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(metrics.ttft) }),
@@ -380,12 +426,17 @@ function bucketTooltipLines(bucket: MonitorMatrixBucket): string[] {
   lines.push(t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(metrics.duration) }))
   return lines
 }
-function emptyTooltipLines(start: string): string[] {
-  return [formatBucketRange(start), t('channelMonitorV2.matrix.noTraffic')]
+function emptyCellTitle(slot: AlignedSlot): string {
+  if (!slot.start) return t('channelMonitorV2.cards.status.unknown')
+  return t('channelMonitorV2.matrix.noTrafficAt', { time: bucketRangeLabel(slot.start) })
+}
+function emptyTooltipLines(slot: AlignedSlot): string[] {
+  if (!slot.start) return [t('channelMonitorV2.cards.status.unknown')]
+  return [bucketRangeLabel(slot.start), t('channelMonitorV2.matrix.noTraffic')]
 }
 
 function showTooltip(event: MouseEvent | FocusEvent, slot: AlignedSlot) {
-  floatingTooltip.lines = slot.bucket ? bucketTooltipLines(slot.bucket) : emptyTooltipLines(slot.start)
+  floatingTooltip.lines = slot.bucket ? bucketTooltipLines(slot.bucket, slot.start) : emptyTooltipLines(slot)
   floatingTooltip.visible = true
   positionTooltip(event)
 }

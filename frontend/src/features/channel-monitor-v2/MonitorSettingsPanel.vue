@@ -62,23 +62,31 @@
             <strong class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.settings.refreshTitle') }}</strong>
             <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.settings.refreshHint') }}</p>
           </div>
-          <div class="tabs inline-flex w-auto" role="group" :aria-label="t('channelMonitorV2.settings.refreshAria')">
-            <button
-              type="button"
-              class="tab"
-              :class="draft.refresh_interval_seconds === 60 ? 'tab-active' : ''"
-              @click="draft.refresh_interval_seconds = 60"
-            >
-              1 min
-            </button>
-            <button
-              type="button"
-              class="tab"
-              :class="draft.refresh_interval_seconds === 300 ? 'tab-active' : ''"
-              @click="draft.refresh_interval_seconds = 300"
-            >
-              5 min
-            </button>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <div class="tabs inline-flex w-auto" role="group" :aria-label="t('channelMonitorV2.settings.refreshAria')">
+              <button
+                v-for="preset in refreshPresets"
+                :key="preset"
+                type="button"
+                class="tab"
+                :class="draft.refresh_interval_seconds === preset ? 'tab-active' : ''"
+                @click="draft.refresh_interval_seconds = preset"
+              >
+                {{ preset / 60 }} min
+              </button>
+            </div>
+            <label class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-dark-400">
+              <input
+                v-model.number="draft.refresh_interval_seconds"
+                class="input w-24"
+                type="number"
+                min="30"
+                max="3600"
+                step="30"
+                :aria-label="t('channelMonitorV2.settings.refreshCustomAria')"
+              />
+              {{ t('channelMonitorV2.settings.refreshSecondsUnit') }}
+            </label>
           </div>
         </div>
       </div>
@@ -305,6 +313,9 @@ const draft = ref<MonitorConfig | null>(null)
 const original = ref('')
 const groups = ref<AdminGroup[]>([])
 const selectedPlatform = ref('')
+const refreshPresets = [60, 300, 600]
+const REFRESH_MIN_SECONDS = 30
+const REFRESH_MAX_SECONDS = 3600
 const availablePlatforms = computed(() =>
   CONCRETE_PLATFORM_OPTIONS.filter(
     (option) => !draft.value?.platforms.some((platform) => platform.platform === option.value)
@@ -459,6 +470,10 @@ async function save() {
   if (!draft.value) return
   saving.value = true
   try {
+    const raw = Number(draft.value.refresh_interval_seconds)
+    draft.value.refresh_interval_seconds = Number.isFinite(raw)
+      ? Math.min(REFRESH_MAX_SECONDS, Math.max(REFRESH_MIN_SECONDS, Math.round(raw)))
+      : 300
     const payload = normalizeConfig(draft.value)
     const value = await updateConfig(payload)
     const normalized = normalizeConfig(value)

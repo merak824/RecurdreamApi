@@ -14,7 +14,7 @@
     <dl class="readings">
       <div><dt>{{ t('channelMonitorV2.cards.cache') }}</dt><dd>{{ summary.cache }}</dd></div>
       <div><dt>{{ t('channelMonitorV2.cards.availability') }}</dt><dd :class="summary.availabilityState">{{ summary.availability }}</dd></div>
-      <div><dt>{{ t('channelMonitorV2.metrics.ttftP50') }}</dt><dd :class="summary.latencyState">{{ summary.latency }}</dd></div>
+      <div><dt>{{ t('channelMonitorV2.metrics.ttftAvg') }}</dt><dd :class="summary.latencyState">{{ summary.latency }}</dd></div>
     </dl>
     <div class="history" @mouseleave="active = null" @focusout="active = null" @keydown.esc="active = null">
       <div class="flex items-center justify-between text-xs">
@@ -57,8 +57,10 @@ const props = defineProps<{
   times: string[]
   thresholds: CardThresholds
   rate?: number
+  bucketSeconds?: number
+  dataThrough?: string
 }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { providerLabel } = useChannelMonitorFormat()
 const groupFallback = computed(() => props.row.group_id ? `#${props.row.group_id}` : t('channelMonitorV2.cards.ungrouped'))
 // The matrix includes configured groups even when no buckets were returned.
@@ -67,15 +69,70 @@ const summary = computed(() => props.row.buckets.length ? cardMetrics(props.row.
   cache: '—', availability: '—', latency: '—',
 })
 const active = ref<number | null>(null)
-const slots = computed(() => alignedMetrics(props.starts, props.row.buckets).map((metrics, i) => {
-  const values = metrics && cardMetrics(metrics, props.thresholds)
-  const status = values?.status ?? 'unknown'
-  const time = props.times[i]
-  const title = [time, t(`channelMonitorV2.cards.status.${status}`)]
-  if (values) title.push(`${t('channelMonitorV2.cards.availability')} ${values.availability}`,
-    `${t('channelMonitorV2.metrics.cacheRate')} ${values.cache}`, `${t('channelMonitorV2.metrics.ttftP50')} ${values.latency}`)
-  return { start: props.starts[i], time, status, title: title.join(' · '), values }
+const bucketMs = computed(() => Math.max(60, props.bucketSeconds || 300) * 1000)
+const dataThroughMs = computed(() => Date.parse(props.dataThrough || ''))
+const updatedFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 }))
+// A bucket whose end is still past data_through is the rolling in-progress bucket:
+// show when it was last refreshed instead of a finalized range until it closes.
+function slotTimeLabel(start: string, rangeLabel: string): string {
+  if (!rangeLabel) return ''
+  const startMs = Date.parse(start)
+  if (Number.isFinite(dataThroughMs.value) && Number.isFinite(startMs) && startMs + bucketMs.value > dataThroughMs.value) {
+    return t('channelMonitorV2.updatedTo', { time: updatedFormatter.value.format(dataThroughMs.value) })
+  }
+  return rangeLabel
+}
+// Fixed slot count: latest bucket with data sits at the right edge; missing
+// slots (future / not-yet-aggregated / no traffic) are padded on the left so
+// the total number of cells never shrinks.
+const slots = computed(() => {
+  const raw = alignedMetrics(props.starts, props.row.buckets).map((metrics, i) => {
+    if (!metrics) return { metrics: null, start: props.starts[i], time: slotTimeLabel(props.starts[i], props.times[i]) }
+    const values = cardMetrics(metrics, props.thresholds)
+    const time = slotTimeLabel(props.starts[i], props.times[i])
+    const title = [time, t(`channelMonitorV2.cards.status.${values.status}`),
+      `${t('channelMonitorV2.cards.availability')} ${values.availability}`,
+      `${t('channelMonitorV2.metrics.cacheRate')} ${values.cache}`,
+      `${t('channelMonitorV2.metrics.ttftAvg')} ${values.latency}`,
+    ].join(' · ')
+    return { metrics, start: props.starts[i], time, status: values.status, title, values }
+  })
+  let lastWithData = -1
+  for (let i = raw.length - 1; i >= 0; i -= 1) {
+    if (raw[i].metrics) { lastWithData = i; break }
+  }
+  if (lastWithData < 0) {
+    return raw.map(slot => ({
+      start: slot.start,
+      time: slot.time,
+      status: 'unknown',
+      title: slot.time ? `${slot.time} · ${t('channelMonitorV2.cards.status.unknown')}` : t('channelMonitorV2.cards.status.unknown'),
+      values: null,
+    }))
+  }
+  const pad = raw.length - 1 - lastWithData
+  const padding = Array.from({ length: pad }, (_, i) => ({
+    start: `pad-${i}`,
+    time: '',
+    status: 'unknown',
+    title: t('channelMonitorV2.cards.status.unknown'),
+    values: null,
+  }))
+  const kept = raw.slice(0, lastWithData + 1).map((slot) => {
+    if (slot.metrics) return slot
+    const label = slot.time
+    return {
+      start: slot.start,
+      time: label,
+      status: 'unknown',
+      title: label ? `${label} · ${t('channelMonitorV2.cards.status.unknown')}` : t('channelMonitorV2.cards.status.unknown'),
+      values: null,
+    }
+  })
+  return [...padding, ...kept]
+})
 const selected = computed(() => active.value == null ? null : slots.value[active.value])
 function move(event: KeyboardEvent, direction: number) {
   const button = event.currentTarget as HTMLButtonElement

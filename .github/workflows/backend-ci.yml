@@ -2,14 +2,23 @@ name: CI
 
 on:
   push:
+    # Release tags publish separately. Run CI on the branch push only.
+    branches: ['**']
+    tags-ignore: ['v*']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      native_macos:
+        description: 'Run deployment script tests on native macOS'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   shell:
-    runs-on: macos-15
+    runs-on: ${{ inputs.native_macos && 'macos-15' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
       - name: Check deployment scripts

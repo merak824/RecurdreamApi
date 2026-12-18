@@ -7,14 +7,22 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
-func TestChannelMonitorV2DateBinOriginIsUTC(t *testing.T) {
-	require.Equal(t, "TIMESTAMPTZ '1970-01-01 00:00:00+00'", channelMonitorV2DateBinOrigin)
-	require.Equal(t, "date_bin($1::interval,m.bucket_start,TIMESTAMPTZ '1970-01-01 00:00:00+00')", channelMonitorV2DateBinExpr("m.bucket_start"))
+func TestChannelMonitorV2DateBinOriginFollowsAppTimezone(t *testing.T) {
+	previousTZ := timezone.Name()
+	require.NoError(t, timezone.Init("Asia/Shanghai"))
+	t.Cleanup(func() { _ = timezone.Init(previousTZ) })
+
+	// Local midnight 1970-01-01 in Asia/Shanghai is 1969-12-31 16:00:00 UTC,
+	// so 12h / 1d buckets land on local 00:00 / 12:00 / 24:00 boundaries.
+	require.Equal(t, "TIMESTAMPTZ '1969-12-31 16:00:00+00:00'", channelMonitorV2RollupOriginSQL())
+	require.Equal(t, "date_bin($1::interval,m.bucket_start,TIMESTAMPTZ '1969-12-31 16:00:00+00:00')", channelMonitorV2DateBinExpr("m.bucket_start"))
+	require.Equal(t, time.Date(1970, 1, 1, 0, 0, 0, 0, timezone.Location()), channelMonitorV2RollupOrigin())
 
 	for _, query := range []string{
 		channelMonitorV2FixedRollupBoundsSQL,
@@ -23,8 +31,8 @@ func TestChannelMonitorV2DateBinOriginIsUTC(t *testing.T) {
 		channelMonitorV2HistogramRollupSQL,
 		channelMonitorV2ErrorRollupSQL,
 	} {
-		require.Contains(t, query, channelMonitorV2DateBinOrigin)
-		require.NotContains(t, query, "TIMESTAMPTZ '1970-01-01'")
+		require.Contains(t, query, "$5::timestamptz")
+		require.NotContains(t, query, "1970-01-01 00:00:00+00")
 	}
 }
 
@@ -64,6 +72,7 @@ func TestChannelMonitorV2HistogramPercentilesAreMergedFromCounts(t *testing.T) {
 	require.Nil(t, histPercentile(nil, .95))
 	// latencyMetric exposes avg + p50 + p90 + p95
 	lat := latencyMetric(1000, 10, histogram)
+	require.InDelta(t, 100, *lat.AvgMs, 0.001) // sum/count, not an individual request or bucket percentile
 	require.NotNil(t, lat.AvgMs)
 	require.NotNil(t, lat.P50Ms)
 	require.NotNil(t, lat.P90Ms)
@@ -76,7 +85,10 @@ func TestChannelMonitorV2HistogramPercentilesAreMergedFromCounts(t *testing.T) {
 func TestChannelMonitorV2MetricIncludesSuccessRate(t *testing.T) {
 	acc := newMetricAccumulator()
 	acc.success, acc.errors = 80, 20
+	acc.input, acc.cacheRead = 100, 20
 	metric := acc.metric(1, false)
+	require.True(t, metric.CacheRateAvailable)
+	require.InDelta(t, 20.0/120.0, metric.CacheRate, 0.0001)
 	require.Equal(t, int64(100), metric.RequestCount)
 	require.InDelta(t, 0.8, metric.SuccessRate, 0.0001)
 	require.InDelta(t, 0.2, metric.ErrorRate, 0.0001)
@@ -308,10 +320,21 @@ func TestChannelMonitorV2UsageSuccessExcludesCyberBillingRows(t *testing.T) {
 	for _, query := range []string{channelMonitorV2UsageMetricsSQL, channelMonitorV2UserMetricsSQL} {
 		require.Contains(t, query, "COALESCE(ul.request_type, 0) NOT IN (4, 6)")
 		require.Contains(t, query, "ul.actual_cost > 0")
+		// Zero-cost successful requests (tokens/media or live sessions) must count as success.
+		require.Contains(t, query, "ul.input_tokens + ul.output_tokens")
+		require.Contains(t, query, "COALESCE(ul.request_type, 0) = 5")
 	}
 	require.Contains(t, channelMonitorV2PlatformSQL, "g.platform = 'composite'")
 	require.Contains(t, channelMonitorV2PlatformSQL, "a.platform")
 	require.Contains(t, channelMonitorV2HistogramSQL, "ul.actual_cost > 0")
+	require.Contains(t, channelMonitorV2HistogramSQL, "('ttft'::text, ul.first_token_ms, 0::bigint)")
+	require.NotContains(t, channelMonitorV2HistogramSQL, "('duration'::text, ul.duration_ms, ul.user_id)")
+}
+
+func TestChannelMonitorV2ErrorsExcludeSucceededRetries(t *testing.T) {
+	require.Contains(t, channelMonitorV2ErrorAggregationSQL, "NOT EXISTS (")
+	require.Contains(t, channelMonitorV2ErrorAggregationSQL, "FROM usage_logs ul")
+	require.Contains(t, channelMonitorV2ErrorAggregationSQL, "ul.request_id = current_error.request_id")
 }
 
 func TestChannelMonitorV2RatesUseCoveredWindow(t *testing.T) {
@@ -340,15 +363,19 @@ func TestChannelMonitorV2TierRetentionPolicy(t *testing.T) {
 	require.Equal(t, 7*24*time.Hour, channelMonitorV2RetentionError1m)
 	require.Equal(t, 7*24*time.Hour, channelMonitorV2RetentionHistogram1m)
 	require.Equal(t, 7*24*time.Hour, channelMonitorV2RetentionRollup5m)
+	require.Equal(t, 30*24*time.Hour, channelMonitorV2RetentionRollup30m)
 	require.Equal(t, 30*24*time.Hour, channelMonitorV2RetentionRollup1h)
 	require.Equal(t, 45*24*time.Hour, channelMonitorV2RetentionRollup12h)
 	require.Equal(t, 90*24*time.Hour, channelMonitorV2RetentionRollup1d)
 	require.Equal(t, channelMonitorV2RetentionRollup1d, channelMonitorV2MaxRetention())
 	require.Contains(t, channelMonitorV2WatermarkSQL, "INTERVAL '90 days'")
+	// All fixed UI buckets (including the 30m tier used by 12h) must be rebuilt.
+	require.ElementsMatch(t, []int{300, 1800, 3600, 43200, 86400}, channelMonitorV2FixedRollupSeconds)
 
 	// Every fixed rollup second must appear with a retention rule.
 	wantSeconds := map[int]time.Duration{
 		300:   channelMonitorV2RetentionRollup5m,
+		1800:  channelMonitorV2RetentionRollup30m,
 		3600:  channelMonitorV2RetentionRollup1h,
 		43200: channelMonitorV2RetentionRollup12h,
 		86400: channelMonitorV2RetentionRollup1d,
@@ -373,13 +400,6 @@ func TestChannelMonitorV2TierRetentionPolicy(t *testing.T) {
 	now := time.Date(2026, 8, 7, 12, 0, 0, 0, time.UTC)
 	require.Equal(t, now.Add(-7*24*time.Hour), channelMonitorV2RetentionCutoff(now, channelMonitorV2RetentionMetrics1m))
 	require.Equal(t, now.Add(-90*24*time.Hour), channelMonitorV2RetentionCutoff(now, channelMonitorV2MaxRetention()))
-}
-
-func TestSameFixedRollupBucket(t *testing.T) {
-	start := time.Date(2026, 8, 7, 10, 0, 0, 0, time.UTC)
-	require.True(t, sameFixedRollupBucket(start, start.Add(10*time.Minute), 86400))
-	require.False(t, sameFixedRollupBucket(start, start.Add(15*time.Hour), 43200))
-	require.False(t, sameFixedRollupBucket(start, start.Add(24*time.Hour), 86400))
 }
 
 // Needles present in service.ClassifyChannelMonitorV2Error must appear in the

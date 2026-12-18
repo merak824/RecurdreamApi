@@ -21,6 +21,8 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.metrics.cacheRateValue': '缓存率 {value}',
     'channelMonitorV2.matrix.noTrafficAt': '{time} 无流量',
     'channelMonitorV2.matrix.noTraffic': '无流量',
+    'channelMonitorV2.updatedTo': '更新至 {time}',
+    'channelMonitorV2.cards.status.unknown': '暂无数据',
     'channelMonitorV2.matrix.legendAria': '图例',
     'channelMonitorV2.matrix.bad': '差',
     'channelMonitorV2.matrix.good': '好',
@@ -113,8 +115,12 @@ describe('RelayPulseMatrix', () => {
 
     const cells = wrapper.findAll('.pulse-cell')
     expect(cells).toHaveLength(3)
+    // Latest bucket with data sits at the right edge; the empty slot pads on
+    // the left so the shared axis keeps its fixed column count.
+    expect(cells[0].classes()).toContain('health-unknown')
+    expect(cells[0].text()).toContain('暂无数据')
     // Hover tooltip content (privacy-safe: no absolute request/error counts)
-    const tip = cells[0].text()
+    const tip = cells[1].text()
     expect(tip).toContain('成功率')
     expect(tip).toContain('90.0%')
     expect(tip).toContain('首 Token')
@@ -131,14 +137,50 @@ describe('RelayPulseMatrix', () => {
     expect(header).toContain('每秒 Token')
     expect(header).toContain('缓存率')
     // Multi-band class from score 52 → score5
-    expect(cells[0].classes().some((c) => c.startsWith('health-score'))).toBe(true)
-    // Redacted user payloads may have request_count=0 but still include score.
     expect(cells[1].classes().some((c) => c.startsWith('health-score'))).toBe(true)
-    expect(cells[2].classes()).toContain('health-unknown')
+    // Redacted user payloads may have request_count=0 but still include score.
+    expect(cells[2].classes().some((c) => c.startsWith('health-score'))).toBe(true)
 
     // No click-to-open modal
-    await cells[0].trigger('click')
+    await cells[1].trigger('click')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('shows the refreshed time instead of a range for the in-progress bucket', () => {
+    const wrapper = mount(RelayPulseMatrix, {
+      props: {
+        rows: [{
+          platform: 'openai',
+          group_id: 7,
+          group_name: '默认组',
+          model: 'gpt-5',
+          metrics: metrics(10),
+          health,
+          buckets: [
+            { bucket_start: '2026-08-01T00:00:00Z', metrics: metrics(10), health },
+            { bucket_start: '2026-08-01T00:01:00Z', metrics: metrics(10), health },
+          ],
+        }],
+        coverage: {
+          requested_start: '2026-08-01T00:00:00Z',
+          requested_end: '2026-08-01T00:03:00Z',
+          coverage_start: '2026-08-01T00:00:00Z',
+          data_through: '2026-08-01T00:01:30Z',
+          computed_at: '2026-08-01T00:01:30Z',
+          aggregation_lag_seconds: 0,
+          coverage_complete: true,
+          bucket_seconds: 60,
+        },
+        healthMode: 'overall',
+      },
+    })
+    const cells = wrapper.findAll('.pulse-cell')
+    expect(cells).toHaveLength(3)
+    // 00:00–00:01 is finalized → range label.
+    expect(cells[1].text()).not.toContain('更新至')
+    // 00:01–00:02 is still rolling (ends after data_through) → refreshed time.
+    expect(cells[2].text()).toContain('更新至')
+    expect(cells[2].text()).not.toContain(' - ')
   })
 })
 

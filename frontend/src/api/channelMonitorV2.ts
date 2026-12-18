@@ -1,6 +1,6 @@
 import { apiClient } from './client'
 
-export type MonitorRange = '90m' | '24h' | '7d' | '30d'
+export type MonitorRange = '90m' | '12h' | '24h' | '7d'
 export type HealthState = 'unknown' | 'healthy' | 'warning' | 'critical'
 /** Fine-grained score band for multi-stop green→yellow→red gradients (score0..score10). */
 export type HealthScoreBand =
@@ -44,6 +44,7 @@ export interface MonitorMetric {
   cache_rate: number
   cache_rate_numerator: number
   cache_rate_denominator: number
+  cache_rate_available: boolean
   ttft: LatencyMetric
   duration: LatencyMetric
   upstream_affected_requests?: number
@@ -76,7 +77,7 @@ export interface MonitorHealth {
   }
 }
 
-/** First-upgrade historical fill for 90m/24h/7d/30d; omitted when complete. */
+/** First-upgrade historical fill for 90m/12h/24h/7d; omitted when complete. */
 export interface MonitorBootstrap {
   active: boolean
   progress_percent: number
@@ -94,14 +95,14 @@ export interface MonitorCoverage {
   aggregation_lag_seconds: number
   coverage_complete: boolean
   bucket_seconds: number
-  /** Present while initial aggregation has not covered the 30d product window. */
+  /** Present while initial aggregation has not covered the 7d product window. */
   bootstrap?: MonitorBootstrap | null
 }
 
 export interface MonitorConfig {
   version: number
   enabled: boolean
-  refresh_interval_seconds: 60 | 300
+  refresh_interval_seconds: number
   platforms: Array<{ platform: string; enabled: boolean; models: string[] }>
   group_ids: number[]
   health_thresholds: {

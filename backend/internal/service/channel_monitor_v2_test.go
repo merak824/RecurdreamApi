@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,7 +95,7 @@ func TestChannelMonitorV2BootstrapProgress(t *testing.T) {
 		require.Equal(t, now.Add(-ChannelMonitorV2BootstrapProductWindow), b.TargetStart)
 	})
 
-	t.Run("2h seed is small percent of 30d", func(t *testing.T) {
+	t.Run("2h seed is small percent of 7d", func(t *testing.T) {
 		covered := now.Add(-2 * time.Hour)
 		b := ChannelMonitorV2BootstrapProgress(now, covered, true)
 		require.NotNil(t, b)
@@ -103,13 +104,13 @@ func TestChannelMonitorV2BootstrapProgress(t *testing.T) {
 		require.Less(t, b.ProgressPercent, 5)
 	})
 
-	t.Run("30d covered hides bootstrap", func(t *testing.T) {
+	t.Run("7d covered hides bootstrap", func(t *testing.T) {
 		covered := now.Add(-ChannelMonitorV2BootstrapProductWindow)
 		b := ChannelMonitorV2BootstrapProgress(now, covered, true)
 		require.Nil(t, b)
 	})
 
-	t.Run("beyond 30d also hides", func(t *testing.T) {
+	t.Run("beyond 7d also hides", func(t *testing.T) {
 		covered := now.Add(-60 * 24 * time.Hour)
 		b := ChannelMonitorV2BootstrapProgress(now, covered, true)
 		require.Nil(t, b)
@@ -117,7 +118,12 @@ func TestChannelMonitorV2BootstrapProgress(t *testing.T) {
 }
 
 func TestChannelMonitorV2ParseFilterDefaultsAndBuckets(t *testing.T) {
-	svc := &ChannelMonitorV2Service{now: func() time.Time { return time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) }}
+	previousTZ := timezone.Name()
+	require.NoError(t, timezone.Init("Asia/Shanghai"))
+	t.Cleanup(func() { _ = timezone.Init(previousTZ) })
+	loc := timezone.Location()
+	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) // 20:00 Asia/Shanghai
+	svc := &ChannelMonitorV2Service{now: func() time.Time { return now }}
 
 	filter, err := svc.ParseFilter("", []string{"openai", "openai", ""}, []string{"gpt-5"}, []int64{2, 1, 2, 0})
 	require.NoError(t, err)
@@ -126,10 +132,25 @@ func TestChannelMonitorV2ParseFilterDefaultsAndBuckets(t *testing.T) {
 	require.Equal(t, []string{"openai"}, filter.Platforms)
 	require.Equal(t, []int64{1, 2}, filter.GroupIDs)
 	require.Equal(t, 90*time.Minute, filter.End.Sub(filter.Start))
+	require.Equal(t, time.Date(2026, 8, 1, 20, 5, 0, 0, loc), filter.End)
 
-	filter, err = svc.ParseFilter("30d", nil, nil, nil)
+	filter, err = svc.ParseFilter("12h", nil, nil, nil)
 	require.NoError(t, err)
-	require.Equal(t, 24*time.Hour, filter.Bucket)
+	require.Equal(t, "12h", filter.Range)
+	require.Equal(t, 30*time.Minute, filter.Bucket)
+	require.Equal(t, 12*time.Hour, filter.End.Sub(filter.Start))
+	require.Equal(t, time.Date(2026, 8, 1, 20, 30, 0, 0, loc), filter.End)
+
+	// 7d uses 12h buckets aligned to local natural half-days (00:00 / 12:00).
+	filter, err = svc.ParseFilter("7d", nil, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 12*time.Hour, filter.Bucket)
+	require.Equal(t, 7*24*time.Hour, filter.End.Sub(filter.Start))
+	require.Equal(t, time.Date(2026, 8, 2, 0, 0, 0, 0, loc), filter.End)
+	require.Equal(t, time.Date(2026, 7, 26, 0, 0, 0, 0, loc), filter.Start)
+
+	_, err = svc.ParseFilter("30d", nil, nil, nil)
+	require.ErrorIs(t, err, ErrChannelMonitorV2InvalidRange)
 	_, err = svc.ParseFilter("15d", nil, nil, nil)
 	require.ErrorIs(t, err, ErrChannelMonitorV2InvalidRange)
 }
@@ -174,9 +195,16 @@ func TestChannelMonitorV2ConfigValidation(t *testing.T) {
 	require.Equal(t, []int64{1, 3}, cfg.GroupIDs)
 
 	cfg.RefreshIntervalSeconds = 120
+	require.NoError(t, normalizeChannelMonitorV2Config(&cfg))
+	require.Equal(t, 120, cfg.RefreshIntervalSeconds)
+
+	cfg.RefreshIntervalSeconds = 29
 	require.ErrorIs(t, normalizeChannelMonitorV2Config(&cfg), ErrChannelMonitorV2InvalidConfig)
 
-	cfg.RefreshIntervalSeconds = 60
+	cfg.RefreshIntervalSeconds = 3601
+	require.ErrorIs(t, normalizeChannelMonitorV2Config(&cfg), ErrChannelMonitorV2InvalidConfig)
+
+	cfg.RefreshIntervalSeconds = 30
 	cfg.GroupIDs = []int64{0}
 	require.ErrorIs(t, normalizeChannelMonitorV2Config(&cfg), ErrChannelMonitorV2InvalidConfig)
 }

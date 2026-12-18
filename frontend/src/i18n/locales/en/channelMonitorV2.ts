@@ -3,11 +3,13 @@ export default {
   channelMonitorV2: {
     cards: {
       view: 'Monitor view', cards: 'Cards', details: 'Advanced',
-      availability: 'Availability', cache: 'Cache · raw', rate: 'Your rate {rate}x',
-      rule: 'The worse of availability and TTFT sets the status', thresholds: 'Availability ≥70% green / ≥30% yellow / <30% red',
-      latency: 'TTFT P50 warning at {warning}, critical at {critical}',
+      availability: 'Availability', cache: 'Cache rate', rate: 'Your rate {rate}x',
+      rule: 'The worse of availability and average TTFT sets the status', thresholds: 'Availability ≥70% green / ≥30% yellow / <30% red',
+      latency: 'Average TTFT warning at {warning}, critical at {critical}',
       status: { healthy: 'Healthy', warning: 'Warning', critical: 'Critical', unknown: 'No data' },
       records: 'Last {count} intervals', countdown: 'Refresh in {seconds}s', ungrouped: 'Ungrouped',
+      probeHistory: 'Probe checks · {count}',
+      noProbeHistory: 'No probe history',
       past: 'Past', now: 'Now', stale: 'Refresh failed. Showing the last successful result.',
     },
     title: 'Channel Monitor',
@@ -17,7 +19,7 @@ export default {
     bootstrap: {
       title: 'Building historical monitor data',
       description:
-        'On first enable, passive aggregation silently fills the 90m, 24h, 7d, and 30d windows in the background. All ranges become complete once this finishes.',
+        'On first enable, passive aggregation silently fills the 90m, 12h, 24h, and 7d windows in the background. All ranges become complete once this finishes.',
       progress: '{percent}% complete',
       working: 'Aggregating in the background…',
     },
@@ -31,7 +33,7 @@ export default {
     otherModels: 'Other models',
     ignored: 'Ignored',
     currentUser: 'Current user',
-    ranges: { '90m': '90m', '24h': '24h', '7d': '7d', '30d': '30d' },
+    ranges: { '90m': '90m', '12h': '12h', '24h': '24h', '7d': '7d' },
     filters: {
       platform: 'Platform', allPlatforms: 'All', group: 'Group', allGroups: 'All', model: 'Model', allModels: 'All',
       empty: 'No options', selectedCount: '{count}', labelValue: '{label}: {value}'
@@ -51,7 +53,9 @@ export default {
       tpsDetail: 'Derived as TPM ÷ 60',
       errorRate: 'Error rate',
       ttft: 'First token',
-      ttftP50: 'First token P50',
+      ttftP50: 'TTFT P50',
+      ttftAvg: 'Average first-token latency',
+      percentileHint: 'P50 / P90 / P95 are approximated by latency histogram bucket upper bounds; card latency is the sample-weighted average.',
       durationP50: 'Duration P50',
       cacheRate: 'Cache rate',
       cacheDetail: 'Read cache share',
@@ -103,8 +107,10 @@ export default {
       enableHint:
         'Applies when system mode is V2. Turning this off only stops this config’s aggregation; the system mode switch remains under Feature switches.',
       refreshTitle: 'Aggregation interval',
-      refreshHint: 'Affects matrix time granularity and refresh cadence',
+      refreshHint: 'Custom 30–3600 seconds (default 300s); controls background aggregation and page auto-refresh cadence without changing per-range bucket granularity. Use ≥300s for high-traffic deployments.',
       refreshAria: 'Aggregation interval',
+      refreshCustomAria: 'Custom aggregation interval (seconds)',
+      refreshSecondsUnit: 'sec',
       selectPlatform: 'Select a platform',
       addPlatform: 'Add platform',
       platformsTitle: 'Platforms and models',
@@ -138,21 +144,23 @@ export default {
       namedModelsCount: 'Showing {count} named model dimensions; unlisted models fold into per-platform “Other”.',
       userContractTitle: 'User-facing display contract',
       userContract: {
-        health: 'Health color weights: error rate 60% + first-token P50 20% + cache rate 20% (thresholds configurable above)',
+        health: 'Card status: the worse of availability and average TTFT; V2 cache rate appears only when token samples exist',
         trend: 'Trend can switch between pulse matrix and line chart (error · cache · first token)',
-        latency: 'Latency shows AVG · P50 · P90; absolute request / error counts are not shown',
+        latency: 'V2 latency is the sample-weighted average of valid requests; — when no samples exist',
         models: 'Empty model lists show real names and never dump everything into “Other”',
       },
     },
     admin: {
+      modeLabel: 'User-facing channel status source',
+      modeV1: 'V1 · Active probes',
+      modeV2: 'V2 · Historical aggregation',
+      modeHint: 'Switching shows the matching config below and takes effect when users refresh or reopen channel status.',
+      savingMode: 'Switching…',
+      modeSaved: 'Switched to {mode}',
       descriptionV1:
         'System mode is V1 active probes: manage probe monitors and run checks now; V2 aggregation does not run.',
       descriptionV2:
         'System mode is V2 passive monitoring: configure aggregation dimensions; V1 active probes do not run.',
-      tabAria: 'Monitor management',
-      tabV2: 'V2 data monitor config',
-      tabV1Active: 'V1 active probes',
-      tabV1History: 'V1 history (probes not active in current mode)',
     },
   },
 }
