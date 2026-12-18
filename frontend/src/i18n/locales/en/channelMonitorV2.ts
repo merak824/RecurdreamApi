@@ -1,6 +1,15 @@
 /** Channel Monitor V2 (user + admin passive monitor UI) */
 export default {
   channelMonitorV2: {
+    cards: {
+      view: 'Monitor view', cards: 'Cards', details: 'Advanced',
+      availability: 'Availability', cache: 'Cache · raw', rate: 'Your rate {rate}x',
+      rule: 'The worse of availability and TTFT sets the status', thresholds: 'Availability ≥70% green / ≥30% yellow / <30% red',
+      latency: 'TTFT P50 warning at {warning}, critical at {critical}',
+      status: { healthy: 'Healthy', warning: 'Warning', critical: 'Critical', unknown: 'No data' },
+      records: 'Last {count} intervals', countdown: 'Refresh in {seconds}s', ungrouped: 'Ungrouped',
+      past: 'Past', now: 'Now', stale: 'Refresh failed. Showing the last successful result.',
+    },
     title: 'Channel Monitor',
     updating: 'Updating data',
     updatedTo: 'Updated to {time}',

@@ -1,6 +1,15 @@
 /** Channel Monitor V2 (user + admin passive monitor UI) */
 export default {
   channelMonitorV2: {
+    cards: {
+      view: '视图切换', cards: '卡片视图', details: '专业视图',
+      availability: '可用率', cache: '缓存率 · 原始', rate: '用户倍率 {rate}x',
+      rule: '可用率与首 Token 取较差状态', thresholds: '可用率 ≥70% 绿 / ≥30% 黄 / <30% 红',
+      latency: '首 Token P50 达到 {warning} 需关注，达到 {critical} 异常',
+      status: { healthy: '健康', warning: '需关注', critical: '异常', unknown: '暂无数据' },
+      records: '近 {count} 个时段', countdown: '{seconds}s 后刷新', ungrouped: '未分组',
+      past: '过去', now: '现在', stale: '刷新失败，显示上次成功结果',
+    },
     title: '渠道监控',
     updating: '正在更新数据',
     updatedTo: '更新至 {time}',
