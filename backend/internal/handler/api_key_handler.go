@@ -333,8 +333,12 @@ func (h *APIKeyHandler) GetAvailableGroups(c *gin.Context) {
 	}
 
 	out := make([]dto.Group, 0, len(groups))
+	now := time.Now()
 	for i := range groups {
-		out = append(out, *dto.GroupFromService(&groups[i]).Localized(c.GetHeader("Accept-Language")))
+		item := dto.GroupFromService(&groups[i]).Localized(c.GetHeader("Accept-Language"))
+		factor := groups[i].PeakMultiplierAt(now)
+		item.CurrentPeakFactor = &factor
+		out = append(out, *item)
 	}
 	response.Success(c, out)
 }

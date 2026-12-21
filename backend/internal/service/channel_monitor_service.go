@@ -171,6 +171,7 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 		APIKey:           encrypted, // 注意：传入 repository 时该字段为密文
 		PrimaryModel:     normalizeMonitorPrimaryModel(p.Provider, checkMode, p.PrimaryModel),
 		ExtraModels:      normalizeModels(p.ExtraModels),
+		GroupID:          cloneInt64Pointer(p.GroupID),
 		GroupName:        strings.TrimSpace(p.GroupName),
 		Enabled:          p.Enabled,
 		IntervalSeconds:  p.IntervalSeconds,
@@ -238,6 +239,7 @@ func (s *ChannelMonitorService) Duplicate(
 		APIKey:               encryptedAPIKey,
 		PrimaryModel:         source.PrimaryModel,
 		ExtraModels:          append([]string{}, source.ExtraModels...),
+		GroupID:              cloneInt64Pointer(source.GroupID),
 		GroupName:            source.GroupName,
 		Enabled:              false,
 		IntervalSeconds:      source.IntervalSeconds,
@@ -603,6 +605,16 @@ func (s *ChannelMonitorService) ListHistory(ctx context.Context, id int64, model
 // 按 check_mode 分派：probe（默认，现状探活）/ quota（仅查关联账号配额，
 // 零 LLM 成本）/ quota_probe（探活 + 配额快照挂主模型行）。
 func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*CheckResult, error) {
+	if gate, ok := s.scheduler.(interface {
+		beginCheck(context.Context) (context.Context, func(), bool)
+	}); ok {
+		scoped, done, active := gate.beginCheck(ctx)
+		if !active {
+			return nil, ErrChannelMonitorActiveProbesRetired
+		}
+		defer done()
+		ctx = scoped
+	}
 	rt := s.probeRuntime(ctx)
 	if !rt.Enabled {
 		return nil, ErrChannelMonitorDisabled
@@ -628,6 +640,9 @@ func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*Chec
 		attachQuotaSnapshot(results, s.fetchQuotaSnapshot(ctx, m))
 	default:
 		results = s.runChecksConcurrent(ctx, m)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	s.persistCheckResults(ctx, m, results)
 	return results, nil
@@ -686,6 +701,7 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 	if err := s.repo.InsertHistoryBatch(ctx, rows); err != nil {
 		slog.Error("channel_monitor: insert history failed",
 			"monitor_id", m.ID, "name", m.Name, "error", err)
+		return
 	}
 	if err := s.repo.MarkChecked(ctx, m.ID, time.Now()); err != nil {
 		slog.Error("channel_monitor: mark checked failed",
@@ -939,6 +955,14 @@ func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) 
 	}
 	if p.ExtraModels != nil {
 		existing.ExtraModels = normalizeModels(*p.ExtraModels)
+	}
+	if p.GroupID != nil {
+		existing.GroupID = nil
+		if *p.GroupID > 0 {
+			existing.GroupID = cloneInt64Pointer(p.GroupID)
+		}
+	} else if providerChanged {
+		existing.GroupID = nil
 	}
 	if p.GroupName != nil {
 		existing.GroupName = strings.TrimSpace(*p.GroupName)

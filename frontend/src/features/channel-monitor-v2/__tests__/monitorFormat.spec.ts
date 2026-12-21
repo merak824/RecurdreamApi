@@ -5,9 +5,9 @@ import {
   formatMonitorMs,
   formatMonitorNumber,
   formatMonitorPercent,
-  formatMonitorRate,
+  formatMetricPercent,
   formatMonitorSuccessRate,
-  formatMonitorSuccessRateFromError,
+  formatMonitorRate,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
   healthScoreClass,
@@ -72,9 +72,11 @@ describe('monitorFormat accuracy', () => {
     expect(formatMonitorSuccessRate(1, 3)).toBe('33.3%')
   })
 
-  it('derives success rate from error_rate without absolute counts', () => {
-    expect(formatMonitorSuccessRateFromError(0.1)).toBe('90.0%')
-    expect(formatMonitorSuccessRateFromError(0)).toBe('100.0%')
+  it('uses the actual success rate even when errors are ignored and counts hidden', () => {
+    const sample = { has_requests: true, success_rate: 0.8, error_rate: 0.15, cache_rate: 0, cache_rate_available: false }
+    expect(formatMetricPercent(sample, 'success_rate')).toBe('80.0%')
+    expect(formatMetricPercent(sample, 'cache_rate')).toBe('—')
+    expect(formatMetricPercent({ ...sample, has_requests: false }, 'success_rate')).toBe('—')
   })
 
   it('maps continuous scores to multi-stop bands', () => {

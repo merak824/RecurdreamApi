@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -14,6 +16,8 @@ import (
 
 // ChannelMonitorUserHandler 渠道监控用户只读 handler。
 type ChannelMonitorUserHandler struct {
+	v2             *service.ChannelMonitorV2Service
+	groups         service.GroupRepository
 	monitorService *service.ChannelMonitorService
 	settingService *service.SettingService
 }
@@ -23,8 +27,12 @@ type ChannelMonitorUserHandler struct {
 func NewChannelMonitorUserHandler(
 	monitorService *service.ChannelMonitorService,
 	settingService *service.SettingService,
+	v2 *service.ChannelMonitorV2Service,
+	groups service.GroupRepository,
 ) *ChannelMonitorUserHandler {
 	return &ChannelMonitorUserHandler{
+		v2:             v2,
+		groups:         groups,
 		monitorService: monitorService,
 		settingService: settingService,
 	}
@@ -52,6 +60,9 @@ func (h *ChannelMonitorUserHandler) quotaVisible(c *gin.Context) bool {
 // --- Response ---
 
 type channelMonitorUserListItem struct {
+	Stale                bool                                 `json:"stale,omitempty"`
+	HasAvailability7d    bool                                 `json:"has_availability_7d"`
+	GroupID              *int64                               `json:"group_id,omitempty"`
 	ID                   int64                                `json:"id"`
 	Name                 string                               `json:"name"`
 	Provider             string                               `json:"provider"`
@@ -72,6 +83,11 @@ type channelMonitorUserListItem struct {
 // Keep internal identifiers, group names, endpoints, keys and error details out
 // of the unauthenticated response.
 type channelMonitorPublicListItem struct {
+	Stale                bool                              `json:"stale,omitempty"`
+	HasAvailability7d    bool                              `json:"has_availability_7d"`
+	Range                string                            `json:"range,omitempty"`
+	SuccessRate          *float64                          `json:"success_rate,omitempty"`
+	TTFTP50Ms            *int64                            `json:"ttft_p50_ms,omitempty"`
 	Name                 string                            `json:"name"`
 	Provider             string                            `json:"provider"`
 	PrimaryModel         string                            `json:"primary_model"`
@@ -100,13 +116,13 @@ type channelMonitorUserDetailResponse struct {
 }
 
 type channelMonitorUserModelStat struct {
-	Model           string  `json:"model"`
-	LatestStatus    string  `json:"latest_status"`
-	LatestLatencyMs *int    `json:"latest_latency_ms"`
-	Availability7d  float64 `json:"availability_7d"`
-	Availability15d float64 `json:"availability_15d"`
-	Availability30d float64 `json:"availability_30d"`
-	AvgLatency7dMs  *int    `json:"avg_latency_7d_ms"`
+	Model           string   `json:"model"`
+	LatestStatus    string   `json:"latest_status"`
+	LatestLatencyMs *int     `json:"latest_latency_ms"`
+	Availability7d  *float64 `json:"availability_7d"`
+	Availability15d *float64 `json:"availability_15d"`
+	Availability30d *float64 `json:"availability_30d"`
+	AvgLatency7dMs  *int     `json:"avg_latency_7d_ms"`
 }
 
 func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channelMonitorUserListItem {
@@ -119,6 +135,9 @@ func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channe
 		})
 	}
 	item := channelMonitorUserListItem{
+		GroupID:              v.GroupID,
+		Stale:                v.Stale,
+		HasAvailability7d:    v.HasAvailability7d,
 		ID:                   v.ID,
 		Name:                 v.Name,
 		Provider:             v.Provider,
@@ -139,6 +158,8 @@ func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channe
 
 func userMonitorViewToPublicItem(v *service.UserMonitorView) channelMonitorPublicListItem {
 	return channelMonitorPublicListItem{
+		Stale:                v.Stale,
+		HasAvailability7d:    v.HasAvailability7d,
 		Name:                 v.Name,
 		Provider:             v.Provider,
 		PrimaryModel:         v.PrimaryModel,
@@ -211,9 +232,22 @@ func (h *ChannelMonitorUserHandler) List(c *gin.Context) {
 // cacheable payload suitable for the public homepage.
 func (h *ChannelMonitorUserHandler) ListPublic(c *gin.Context) {
 	c.Header("Cache-Control", "public, max-age=10, stale-while-revalidate=50")
-	if !h.featureEnabled(c) {
-		response.Success(c, gin.H{"items": []channelMonitorPublicListItem{}})
-		return
+	ctx := c.Request.Context()
+	if h.settingService != nil {
+		rt := h.settingService.GetChannelMonitorRuntime(ctx)
+		if rt.PassiveAggregationAllowed() {
+			items, err := h.publicPlatforms(ctx)
+			if err != nil && !errors.Is(err, service.ErrChannelMonitorDisabled) {
+				response.ErrorFrom(c, err)
+				return
+			}
+			response.Success(c, gin.H{"items": items})
+			return
+		}
+		if !rt.ActiveProbesAllowed() {
+			response.Success(c, gin.H{"items": []channelMonitorPublicListItem{}})
+			return
+		}
 	}
 	views, err := h.monitorService.ListUserView(c.Request.Context())
 	if err != nil {
@@ -225,6 +259,58 @@ func (h *ChannelMonitorUserHandler) ListPublic(c *gin.Context) {
 		items = append(items, userMonitorViewToPublicItem(v))
 	}
 	response.Success(c, gin.H{"items": items})
+}
+
+// Public traffic is always scoped before aggregation, even for an empty allowlist.
+func (h *ChannelMonitorUserHandler) publicPlatforms(ctx context.Context) ([]channelMonitorPublicListItem, error) {
+	items := []channelMonitorPublicListItem{}
+	filter, err := h.v2.ParseFilter("90m", nil, nil, nil)
+	if err != nil {
+		return items, err
+	}
+	groups, err := h.groups.ListActive(ctx)
+	if err != nil {
+		return items, err
+	}
+	filter.RestrictGroups = true
+	for _, g := range groups {
+		if g.Status == service.StatusActive && !g.IsExclusive && g.SubscriptionType == service.SubscriptionTypeStandard {
+			filter.AllowedGroupIDs = append(filter.AllowedGroupIDs, g.ID)
+		}
+	}
+	if len(filter.AllowedGroupIDs) == 0 {
+		return items, nil
+	}
+	matrix, err := h.v2.Matrix(ctx, filter, service.ChannelMonitorV2GroupByPlatform, false)
+	if err != nil || matrix == nil {
+		return items, err
+	}
+	return publicPlatformItems(matrix), nil
+}
+
+func publicPlatformItems(matrix *service.ChannelMonitorV2Matrix) []channelMonitorPublicListItem {
+	items := make([]channelMonitorPublicListItem, 0, len(matrix.Items))
+	stale := matrix.Coverage.Stale
+	statuses := map[string]string{"healthy": "operational", "warning": "degraded", "critical": "failed"}
+	for _, row := range matrix.Items {
+		if !row.Metrics.HasRequests {
+			continue
+		}
+		item := channelMonitorPublicListItem{
+			Name:     row.Platform,
+			Provider: row.Platform,
+			Range:    "90m",
+			Stale:    stale,
+			Timeline: []channelMonitorUserTimelinePoint{},
+		}
+		if !stale {
+			item.PrimaryStatus = statuses[row.Health.Overall]
+			item.SuccessRate = &row.Metrics.SuccessRate
+			item.TTFTP50Ms = row.Metrics.TTFT.P50Ms
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 // GetStatus GET /api/v1/channel-monitors/:id/status

@@ -36,6 +36,7 @@ function config(): MonitorConfig {
     version: 2,
     enabled: true,
     refresh_interval_seconds: 60,
+    page_refresh_interval_seconds: 45,
     platforms: [
       { platform: 'openai', enabled: false, models: ['gpt-4'] },
       { platform: 'custom-provider', enabled: true, models: ['custom-model'] },
@@ -154,10 +155,12 @@ describe('MonitorSettingsPanel platform configuration', () => {
   it('accepts a custom aggregation interval and clamps it into range', async () => {
     const wrapper = await panel()
     const input = wrapper.get('input[aria-label="channelMonitorV2.settings.refreshCustomAria"]')
+    await wrapper.get('input[aria-label="channelMonitorV2.settings.pageRefreshAria"]').setValue('90')
     await input.setValue('120')
     await button(wrapper, 'save').trigger('click')
     await flushPromises()
     expect(mocks.updateConfig.mock.calls[0][0].refresh_interval_seconds).toBe(120)
+    expect(mocks.updateConfig.mock.calls[0][0].page_refresh_interval_seconds).toBe(90)
 
     await input.setValue('5')
     await button(wrapper, 'save').trigger('click')

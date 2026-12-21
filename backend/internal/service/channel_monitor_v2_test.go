@@ -182,7 +182,17 @@ func TestChannelMonitorV2MatrixForwardsGroupingAndAdminScope(t *testing.T) {
 }
 
 func TestChannelMonitorV2ConfigValidation(t *testing.T) {
-	cfg := ChannelMonitorV2Config{
+	cfg := ChannelMonitorV2Config{RefreshIntervalSeconds: 300, PageRefreshIntervalSeconds: 75}
+	require.NoError(t, normalizeChannelMonitorV2Config(&cfg))
+	require.Equal(t, 75, cfg.PageRefreshIntervalSeconds)
+	require.Equal(t, 300, cfg.RefreshIntervalSeconds)
+	cfg.PageRefreshIntervalSeconds = 29
+	require.ErrorIs(t, normalizeChannelMonitorV2Config(&cfg), ErrChannelMonitorV2InvalidConfig)
+	cfg.PageRefreshIntervalSeconds = 3601
+	require.ErrorIs(t, normalizeChannelMonitorV2Config(&cfg), ErrChannelMonitorV2InvalidConfig)
+
+	cfg = ChannelMonitorV2Config{
+		PageRefreshIntervalSeconds: 75,
 		Platforms: []ChannelMonitorV2PlatformConfig{
 			{Platform: " OpenAI ", Enabled: true, Models: []string{"gpt-5", "gpt-5", ""}},
 			{Platform: "anthropic", Enabled: true},

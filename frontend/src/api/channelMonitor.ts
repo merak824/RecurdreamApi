@@ -22,12 +22,15 @@ export interface MonitorTimelinePoint {
 }
 
 export interface UserMonitorView {
+  stale?: boolean
+  has_availability_7d?: boolean
+  group_id?: number | null
   id: number
   name: string
   provider: Provider
   group_name: string
   primary_model: string
-  primary_status: MonitorStatus
+  primary_status: MonitorStatus | ''
   primary_latency_ms: number | null
   primary_ping_latency_ms: number | null
   availability_7d: number
@@ -45,6 +48,11 @@ export interface UserMonitorListResponse {
 }
 
 export interface PublicMonitorView {
+  stale?: boolean
+  has_availability_7d?: boolean
+  range?: '90m'
+  success_rate?: number
+  ttft_p50_ms?: number
   name: string
   provider: Provider
   primary_model: string
@@ -61,11 +69,11 @@ export interface PublicMonitorListResponse {
 
 export interface UserMonitorModelDetail {
   model: string
-  latest_status: MonitorStatus
+  latest_status: MonitorStatus | ''
   latest_latency_ms: number | null
-  availability_7d: number
-  availability_15d: number
-  availability_30d: number
+  availability_7d: number | null
+  availability_15d: number | null
+  availability_30d: number | null
   avg_latency_7d_ms: number | null
 }
 

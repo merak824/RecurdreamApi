@@ -6,7 +6,7 @@
  * request/error/token counts in user-facing surfaces.
  */
 
-import type { HealthScoreBand, HealthState, MonitorHealth } from '@/api/channelMonitorV2'
+import type { HealthScoreBand, HealthState, MonitorHealth, MonitorMetric } from '@/api/channelMonitorV2'
 import { formatCompactNumber } from '@/utils/format'
 
 export function monitorIntlLocale(): string {
@@ -73,8 +73,10 @@ export function formatMonitorSuccessRate(successRequests: number, requestCount: 
   return formatMonitorPercent(successRequests / requestCount)
 }
 
-export function formatMonitorSuccessRateFromError(errorRate: number): string {
-  return formatMonitorPercent(1 - (errorRate || 0))
+export function formatMetricPercent(metrics: Pick<MonitorMetric, 'has_requests' | 'success_rate' | 'cache_rate_available' | 'cache_rate' | 'error_rate'>, field: 'success_rate' | 'cache_rate' | 'error_rate'): string {
+  if (metrics.has_requests === false || (field === 'cache_rate' && !metrics.cache_rate_available)) return '—'
+  const rate = metrics[field]
+  return rate == null ? '—' : formatMonitorPercent(rate)
 }
 
 /**

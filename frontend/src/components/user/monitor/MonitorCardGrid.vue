@@ -70,7 +70,7 @@ const { t } = useI18n()
 
 function resolveAvailability(item: UserMonitorView): number | null {
   if (props.window === '7d') {
-    return item.availability_7d ?? null
+    return item.has_availability_7d === false ? null : item.availability_7d ?? null
   }
   const detail = props.detailCache[item.id]
   if (!detail) return null

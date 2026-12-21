@@ -39,12 +39,14 @@ type ChannelMonitorV2PlatformConfig struct {
 }
 
 type ChannelMonitorV2Config struct {
-	Version                int                              `json:"version"`
-	Enabled                bool                             `json:"enabled"`
-	RefreshIntervalSeconds int                              `json:"refresh_interval_seconds"`
-	Platforms              []ChannelMonitorV2PlatformConfig `json:"platforms"`
-	GroupIDs               []int64                          `json:"group_ids"`
-	HealthThresholds       ChannelMonitorV2HealthThresholds `json:"health_thresholds"`
+	Version                    int  `json:"version"`
+	Enabled                    bool `json:"enabled"`
+	RefreshIntervalSeconds     int  `json:"refresh_interval_seconds"`
+	PageRefreshIntervalSeconds int  `json:"page_refresh_interval_seconds"`
+
+	Platforms        []ChannelMonitorV2PlatformConfig `json:"platforms"`
+	GroupIDs         []int64                          `json:"group_ids"`
+	HealthThresholds ChannelMonitorV2HealthThresholds `json:"health_thresholds"`
 	// IgnoredErrorCategories are excluded from error_rate / health scoring.
 	// They still appear in the error breakdown with ignored=true (greyed in UI).
 	// Unknown categories always roll into "other" via the taxonomy classifier.
@@ -91,6 +93,7 @@ type ChannelMonitorV2Filter struct {
 }
 
 type ChannelMonitorV2Metric struct {
+	HasRequests              bool                    `json:"has_requests"`
 	SuccessRequests          int64                   `json:"success_requests"`
 	ErrorRequests            int64                   `json:"error_requests"`
 	RequestCount             int64                   `json:"request_count"`
@@ -157,6 +160,7 @@ type ChannelMonitorV2HealthThresholds struct {
 }
 
 type ChannelMonitorV2Coverage struct {
+	Stale          bool      `json:"stale,omitempty"`
 	RequestedStart time.Time `json:"requested_start"`
 	// RequestedEnd is the exclusive upper bound of the UI-selected window
 	// (filter.End). Charts/matrices should plot [RequestedStart, RequestedEnd)
@@ -178,6 +182,18 @@ type ChannelMonitorV2Coverage struct {
 	// inactive once the 7d UI range is fully covered; longer retention (90d)
 	// may continue silently without a progress banner.
 	Bootstrap *ChannelMonitorV2Bootstrap `json:"bootstrap,omitempty"`
+}
+
+// Allow two scheduled aggregation cycles and one extra minute for bucket rounding.
+func (c ChannelMonitorV2Coverage) expired(now time.Time, intervalSeconds int) bool {
+	// Before the first aggregation, loadCoverage uses the window start as a placeholder.
+	if c.DataThrough.IsZero() || (c.ComputedAt.IsZero() && c.DataThrough.Equal(c.RequestedStart)) {
+		return false
+	}
+	if intervalSeconds <= 0 {
+		intervalSeconds = 300
+	}
+	return now.Sub(c.DataThrough) > 2*time.Duration(intervalSeconds)*time.Second+time.Minute
 }
 
 // ChannelMonitorV2Bootstrap reports first-upgrade aggregation progress for the UI.
@@ -436,11 +452,27 @@ func (s *ChannelMonitorV2Service) getEnabledConfig(ctx context.Context) (*Channe
 }
 
 func (s *ChannelMonitorV2Service) UpdateConfig(ctx context.Context, cfg ChannelMonitorV2Config, expectedVersion int, actorID int64) (*ChannelMonitorV2Config, error) {
+	// Preserve the independent polling interval when an older admin client omits it.
+	if cfg.PageRefreshIntervalSeconds == 0 {
+		current, err := s.repo.GetConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil {
+			cfg.PageRefreshIntervalSeconds = current.PageRefreshIntervalSeconds
+		}
+	}
 	if err := normalizeChannelMonitorV2Config(&cfg); err != nil {
 		return nil, err
 	}
 	cfg.UpdatedBy = &actorID
-	return s.repo.UpdateConfig(ctx, cfg, expectedVersion)
+	updated, err := s.repo.UpdateConfig(ctx, cfg, expectedVersion)
+	if err == nil {
+		if notifier, ok := s.settings.(interface{ notifyChannelMonitorRuntimeListeners() }); ok {
+			notifier.notifyChannelMonitorRuntimeListeners()
+		}
+	}
+	return updated, err
 }
 
 // channelMonitorV2LocalOrigin returns 1970-01-01 00:00 in the configured
@@ -521,6 +553,9 @@ func (s *ChannelMonitorV2Service) Snapshot(ctx context.Context, filter ChannelMo
 	if err != nil {
 		return nil, err
 	}
+	if snap != nil {
+		snap.Coverage.Stale = snap.Coverage.expired(s.now(), cfg.RefreshIntervalSeconds)
+	}
 	if !admin && snap != nil {
 		redactChannelMonitorV2Snapshot(snap, s.hideThroughputForViewer(ctx, admin))
 	}
@@ -556,6 +591,9 @@ func (s *ChannelMonitorV2Service) Matrix(ctx context.Context, filter ChannelMoni
 	matrix, err := s.repo.GetMatrix(ctx, filter, *cfg, groupBy, admin)
 	if err != nil {
 		return nil, err
+	}
+	if matrix != nil {
+		matrix.Coverage.Stale = matrix.Coverage.expired(s.now(), cfg.RefreshIntervalSeconds)
 	}
 	if !admin && matrix != nil {
 		hideTP := s.hideThroughputForViewer(ctx, admin)
@@ -778,6 +816,12 @@ func channelMonitorV2TopUsersWithSelf(items []ChannelMonitorV2UserRow, selfIndex
 func normalizeChannelMonitorV2Config(cfg *ChannelMonitorV2Config) error {
 	if cfg.RefreshIntervalSeconds == 0 {
 		cfg.RefreshIntervalSeconds = 300
+	}
+	if cfg.PageRefreshIntervalSeconds == 0 {
+		cfg.PageRefreshIntervalSeconds = 300
+	}
+	if cfg.PageRefreshIntervalSeconds < 30 || cfg.PageRefreshIntervalSeconds > 3600 {
+		return fmt.Errorf("%w: page_refresh_interval_seconds must be between 30 and 3600", ErrChannelMonitorV2InvalidConfig)
 	}
 	if cfg.RefreshIntervalSeconds < 30 || cfg.RefreshIntervalSeconds > 3600 {
 		return fmt.Errorf("%w: refresh_interval_seconds must be between 30 and 3600", ErrChannelMonitorV2InvalidConfig)

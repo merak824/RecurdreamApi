@@ -34,6 +34,8 @@ export interface LatencyMetric {
 }
 
 export interface MonitorMetric {
+  has_requests?: boolean
+  success_rate?: number
   success_requests: number
   error_requests: number
   request_count: number
@@ -86,6 +88,7 @@ export interface MonitorBootstrap {
 }
 
 export interface MonitorCoverage {
+  stale?: boolean
   requested_start: string
   /** Exclusive upper bound of the UI-selected range (filter end). */
   requested_end?: string
@@ -103,6 +106,7 @@ export interface MonitorConfig {
   version: number
   enabled: boolean
   refresh_interval_seconds: number
+  page_refresh_interval_seconds: number
   platforms: Array<{ platform: string; enabled: boolean; models: string[] }>
   group_ids: number[]
   health_thresholds: {

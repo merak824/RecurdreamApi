@@ -40,6 +40,7 @@ type ChannelMonitor struct {
 	APIKey          string // 解密后的明文 API Key（仅在 service 内部使用，handler 层不应直接序列化返回）
 	PrimaryModel    string
 	ExtraModels     []string
+	GroupID         *int64
 	GroupName       string
 	Enabled         bool
 	IntervalSeconds int
@@ -89,6 +90,7 @@ type ChannelMonitorCreateParams struct {
 	APIKey           string
 	PrimaryModel     string
 	ExtraModels      []string
+	GroupID          *int64
 	GroupName        string
 	Enabled          bool
 	IntervalSeconds  int
@@ -113,6 +115,7 @@ type ChannelMonitorUpdateParams struct {
 	APIKey          *string // 空字符串表示不修改；非空字符串覆盖
 	PrimaryModel    *string
 	ExtraModels     *[]string
+	GroupID         *int64
 	GroupName       *string
 	Enabled         *bool
 	IntervalSeconds *int
@@ -146,9 +149,12 @@ type CheckResult struct {
 
 // UserMonitorView 用户只读视图：监控概览（含主模型最近状态 + 7d 可用率 + 附加模型最近状态）。
 type UserMonitorView struct {
+	Stale                bool
+	HasAvailability7d    bool
 	ID                   int64
 	Name                 string
 	Provider             string
+	GroupID              *int64
 	GroupName            string
 	PrimaryModel         string
 	PrimaryStatus        string
@@ -172,6 +178,7 @@ type UserMonitorTimelinePoint struct {
 
 // ExtraModelStatus 附加模型最近一次状态。
 type ExtraModelStatus struct {
+	CheckedAt time.Time
 	Model     string
 	Status    string
 	LatencyMs *int
@@ -191,9 +198,9 @@ type ModelDetail struct {
 	Model           string
 	LatestStatus    string
 	LatestLatencyMs *int
-	Availability7d  float64 // 0-100
-	Availability15d float64
-	Availability30d float64
+	Availability7d  *float64 // 0-100
+	Availability15d *float64
+	Availability30d *float64
 	AvgLatency7dMs  *int
 }
 
@@ -245,9 +252,12 @@ type ChannelMonitorAvailability struct {
 // PrimaryStatus / PrimaryLatencyMs 描述主模型最近状态；Availability7d 是主模型 7 天可用率；
 // ExtraModels 描述附加模型最近状态（用于 hover 展示）。
 type MonitorStatusSummary struct {
-	PrimaryStatus    string // 空字符串表示无历史
-	PrimaryLatencyMs *int
-	Availability7d   float64 // 0-100，无历史时为 0
-	ExtraModels      []ExtraModelStatus
-	LatestQuota      *domain.MonitorQuotaSnapshot // 主模型最近配额快照（配额模式）
+	PrimaryCheckedAt     time.Time
+	PrimaryPingLatencyMs *int
+	HasAvailability7d    bool
+	PrimaryStatus        string // 空字符串表示无历史
+	PrimaryLatencyMs     *int
+	Availability7d       float64 // 0-100，无历史时为 0
+	ExtraModels          []ExtraModelStatus
+	LatestQuota          *domain.MonitorQuotaSnapshot // 主模型最近配额快照（配额模式）
 }

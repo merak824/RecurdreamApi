@@ -49,12 +49,15 @@ type ChannelMonitorV2Aggregator struct {
 	db         *sql.DB
 	settings   channelMonitorRuntimeReader
 	instanceID string
-	stopCh     chan struct{}
-	// kickCh wakes the loop early after a settings change (buffered 1).
-	kickCh    chan struct{}
-	startOnce sync.Once
-	stopOnce  sync.Once
-	mu        sync.Mutex
+	// Serialize the entire stop/drain/start transition, independently of aggregation state.
+	transition       sync.Mutex
+	runner           *ChannelMonitorRunner
+	disableV2        bool
+	started, stopped bool
+	retry            *time.Timer
+	interval         time.Duration
+	done             chan struct{}
+	mu               sync.Mutex
 	// backfillAt is the earliest minute already recomputed (mirrors DB cursor).
 	// Zero means "not yet loaded from durable watermark this process".
 	backfillAt       time.Time
@@ -67,7 +70,6 @@ type ChannelMonitorV2Aggregator struct {
 	// hasAggregated is true once any recompute in this process (or durable data) exists.
 	hasAggregated bool
 	unsub         func()
-	ctx           context.Context
 	cancel        context.CancelFunc
 }
 
@@ -77,102 +79,133 @@ func NewChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.DB, 
 		db:            db,
 		settings:      settings,
 		instanceID:    uuid.NewString(),
-		stopCh:        make(chan struct{}),
-		kickCh:        make(chan struct{}, 1),
 		backfillChunk: channelMonitorV2BackfillChunkInit,
 	}
 }
 
 func (s *ChannelMonitorV2Aggregator) Start() {
-	if s == nil || s.repo == nil {
+	if s == nil || s.repo == nil || s.settings == nil {
 		return
 	}
-	s.startOnce.Do(func() {
-		s.mu.Lock()
-		s.ctx, s.cancel = context.WithCancel(context.Background())
-		s.mu.Unlock()
-		if sub, ok := s.settings.(channelMonitorRuntimeSubscriber); ok && sub != nil {
-			unsub := sub.SubscribeChannelMonitorRuntime(func() {
-				s.kick()
-			})
-			s.mu.Lock()
-			stopped := s.ctx == nil
-			if !stopped {
-				select {
-				case <-s.ctx.Done():
-					stopped = true
-				default:
-				}
-			}
-			if !stopped {
-				s.unsub = unsub
-			}
-			s.mu.Unlock()
-			if stopped && unsub != nil {
-				unsub()
-			}
-		}
-		go s.loop()
-	})
+	s.transition.Lock()
+	if s.started || s.stopped {
+		s.transition.Unlock()
+		return
+	}
+	s.started = true
+	if sub, ok := s.settings.(channelMonitorRuntimeSubscriber); ok {
+		s.unsub = sub.SubscribeChannelMonitorRuntime(s.reconcile)
+	}
+	s.transition.Unlock()
+	s.reconcile()
 }
 
 func (s *ChannelMonitorV2Aggregator) Stop() {
 	if s == nil {
 		return
 	}
-	s.stopOnce.Do(func() {
-		s.mu.Lock()
-		cancel := s.cancel
-		unsub := s.unsub
-		s.cancel = nil
-		s.unsub = nil
-		s.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		if unsub != nil {
-			unsub()
-		}
-		close(s.stopCh)
-	})
-}
-
-// kick wakes the aggregation loop so mode flips take effect without waiting
-// for the next refresh interval.
-func (s *ChannelMonitorV2Aggregator) kick() {
-	if s == nil {
+	s.transition.Lock()
+	defer s.transition.Unlock()
+	if s.stopped {
 		return
 	}
-	select {
-	case s.kickCh <- struct{}{}:
-	default:
+	s.stopped = true
+	if s.unsub != nil {
+		s.unsub()
+	}
+	if s.retry != nil {
+		s.retry.Stop()
+	}
+	s.stopAggregation()
+	if s.runner != nil {
+		s.runner.pause(false)
 	}
 }
 
-func (s *ChannelMonitorV2Aggregator) loop() {
-	for {
-		interval := time.Minute
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if !s.passiveAggregationAllowed(ctx) {
-			cancel()
-			if !s.wait(interval) {
-				return
-			}
-			continue
+func (s *ChannelMonitorV2Aggregator) stopAggregation() {
+	if s.cancel == nil {
+		return
+	}
+	s.cancel()
+	<-s.done
+	s.cancel = nil
+	s.interval = 0
+}
+
+// Re-read after acquiring the lock: concurrent settings writes may notify out
+// of order. Neither a page interval change nor a privacy edit restarts a worker.
+func (s *ChannelMonitorV2Aggregator) reconcile() {
+	s.transition.Lock()
+	defer s.transition.Unlock()
+	if s.stopped {
+		return
+	}
+	if s.retry != nil {
+		s.retry.Stop()
+		s.retry = nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var rt ChannelMonitorRuntime
+	var err error
+	if settings, ok := s.settings.(*SettingService); ok {
+		rt, err = settings.readChannelMonitorRuntime(ctx)
+	} else {
+		rt = s.settings.GetChannelMonitorRuntime(ctx)
+	}
+	if err != nil {
+		s.stopAggregation()
+		if s.runner != nil {
+			s.runner.pause(false)
 		}
-		if cfg, err := s.repo.GetConfig(ctx); err == nil {
-			if !cfg.Enabled {
-				cancel()
-				if !s.wait(interval) {
-					return
-				}
-				continue
+		s.retry = time.AfterFunc(5*time.Second, s.reconcile)
+		return
+	}
+	if !rt.PassiveAggregationAllowed() || s.disableV2 {
+		s.stopAggregation()
+	}
+	if s.runner != nil {
+		if rt.ActiveProbesAllowed() {
+			if !s.runner.activate() {
+				s.retry = time.AfterFunc(5*time.Second, s.reconcile)
 			}
-			if cfg.RefreshIntervalSeconds > 0 {
-				interval = time.Duration(cfg.RefreshIntervalSeconds) * time.Second
-			}
+		} else {
+			s.runner.pause(false)
 		}
-		cancel()
+	}
+	if !rt.PassiveAggregationAllowed() || s.disableV2 {
+		return
+	}
+	cfg, err := s.repo.GetConfig(ctx)
+	if err != nil || cfg == nil {
+		s.stopAggregation()
+		s.retry = time.AfterFunc(5*time.Second, s.reconcile)
+		return
+	}
+	if !cfg.Enabled {
+		s.stopAggregation()
+		return
+	}
+	interval := time.Duration(cfg.RefreshIntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	if s.interval == interval {
+		return
+	}
+	s.stopAggregation()
+	parent, stop := context.WithCancel(context.Background())
+	s.cancel, s.interval, s.done = stop, interval, make(chan struct{})
+	s.mu.Lock()
+	s.nextWaitFloor, s.backfillFailures = 0, 0
+	s.mu.Unlock()
+	go s.loop(parent, interval, s.done)
+}
+
+func (s *ChannelMonitorV2Aggregator) loop(parent context.Context, frequency time.Duration, done chan struct{}) {
+	defer close(done)
+	for parent.Err() == nil {
+		interval := frequency
 		started := time.Now()
 		// Include any failure backoff floor in the overlap so a delayed tick
 		// still re-aggregates every minute since the previous successful one.
@@ -182,7 +215,7 @@ func (s *ChannelMonitorV2Aggregator) loop() {
 			overlapInterval = s.nextWaitFloor
 		}
 		s.mu.Unlock()
-		s.runOnce(overlapInterval)
+		s.runOnce(parent, overlapInterval)
 		elapsed := time.Since(started)
 		logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] tick finished interval=%s elapsed=%s", interval, elapsed)
 		// Hard gate: never compress bootstrap to multi-Hz ticks. Soft gate: on
@@ -193,37 +226,13 @@ func (s *ChannelMonitorV2Aggregator) loop() {
 		if floor > interval {
 			interval = floor
 		}
-		if !s.wait(interval) {
+		timer := time.NewTimer(interval)
+		select {
+		case <-timer.C:
+		case <-parent.Done():
+			timer.Stop()
 			return
 		}
-	}
-}
-
-func (s *ChannelMonitorV2Aggregator) passiveAggregationAllowed(ctx context.Context) bool {
-	if s == nil || s.settings == nil {
-		// Fail closed without settings: do not aggregate under ambiguous mode.
-		return false
-	}
-	return s.settings.GetChannelMonitorRuntime(ctx).PassiveAggregationAllowed()
-}
-
-func (s *ChannelMonitorV2Aggregator) wait(interval time.Duration) bool {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-s.kickCh:
-		// Drain any coalesced kicks so a burst of settings writes only wakes once.
-		for {
-			select {
-			case <-s.kickCh:
-			default:
-				return true
-			}
-		}
-	case <-s.stopCh:
-		return false
 	}
 }
 
@@ -238,13 +247,7 @@ func channelMonitorV2RecentOverlapFor(interval time.Duration) time.Duration {
 	return overlap
 }
 
-func (s *ChannelMonitorV2Aggregator) runOnce(interval time.Duration) {
-	s.mu.Lock()
-	parent := s.ctx
-	s.mu.Unlock()
-	if parent == nil {
-		parent = context.Background()
-	}
+func (s *ChannelMonitorV2Aggregator) runOnce(parent context.Context, interval time.Duration) {
 	ctx, cancel := context.WithTimeout(parent, 55*time.Second)
 	defer cancel()
 	release, acquired := tryAcquireSingletonLeaderLock(ctx, nil, s.db, channelMonitorV2AggregatorLockKey, s.instanceID, 2*time.Minute)
@@ -271,6 +274,9 @@ func (s *ChannelMonitorV2Aggregator) runOnce(interval time.Duration) {
 		start := now.Add(-channelMonitorV2BootstrapFirst)
 		started := time.Now()
 		if err := s.repo.RecomputeRange(ctx, start, now); err != nil {
+			if parent.Err() != nil {
+				return
+			}
 			logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] bootstrap recent aggregation failed: %v", err)
 			s.recordBackfillFailure(now, cursor)
 			return
@@ -322,6 +328,9 @@ func (s *ChannelMonitorV2Aggregator) runOnce(interval time.Duration) {
 	}
 	started := time.Now()
 	if err := s.repo.RecomputeRange(ctx, start, end); err != nil {
+		if parent.Err() != nil {
+			return
+		}
 		logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] backfill failed %s..%s: %v", start, end, err)
 		s.recordBackfillFailure(now, end)
 		return

@@ -57,11 +57,11 @@
             :class="showThroughput ? 'matrix-row--with-tps' : ''"
           >
             <div class="dimension-cell flex min-w-0 items-center gap-2 bg-white dark:bg-dark-800" :title="rowLabel(entry.row)">
-              <span :class="['status-dot', cellClass(entry.row.health, entry.row.metrics.request_count)]"></span>
+              <span :class="['status-dot', coverage.stale ? 'health-unknown' : cellClass(entry.row.health, entry.row.metrics.request_count)]"></span>
               <strong class="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{{ rowLabel(entry.row) }}</strong>
             </div>
             <strong class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300">
-              {{ successRate(entry.row.metrics) }}
+              {{ formatMetricPercent(entry.row.metrics, 'success_rate') }}
             </strong>
             <strong
               class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300"
@@ -79,12 +79,12 @@
             <strong
               class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300"
             >
-              {{ formatPercent(entry.row.metrics.cache_rate) }}
+              {{ formatMetricPercent(entry.row.metrics, 'cache_rate') }}
             </strong>
             <div class="pulse-track grid items-stretch" :style="pulseStyle">
               <span
-                v-for="(slot, slotIndex) in entry.slots"
-                :key="slot.start || `pad-${slotIndex}`"
+                v-for="slot in entry.slots"
+                :key="slot.start"
                 class="pulse-cell relative rounded-sm border-0 p-0 outline-offset-1"
                 :class="[
                   slot.bucket ? cellClass(slot.bucket.health, slot.bucket.metrics.request_count) : 'health-unknown',
@@ -104,11 +104,11 @@
                   <template v-if="slot.bucket">
                     <span class="pulse-tooltip-line pulse-tooltip-title">{{ slotTimeLabelFor(slot) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.matrix.scoreLine', { score: formatScore(slot.bucket.health) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: successRate(slot.bucket.metrics) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: formatMetricPercent(slot.bucket.metrics, 'success_rate') }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(slot.bucket.metrics.ttft) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.tpsValue', { value: formatTps(slot.bucket.metrics.tpm) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(slot.bucket.metrics.cache_rate) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(slot.bucket.metrics.error_rate) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: formatMetricPercent(slot.bucket.metrics, 'cache_rate') }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatMetricPercent(slot.bucket.metrics, 'error_rate') }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.rpmValue', { value: formatRate(slot.bucket.metrics.rpm) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(slot.bucket.metrics.duration) }) }}</span>
                   </template>
@@ -174,15 +174,13 @@ import type {
   MonitorHealth,
   MonitorMatrixBucket,
   MonitorMatrixRow,
-  MonitorMetric,
 } from '@/api/channelMonitorV2'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import {
   formatLatencyPrivacy,
   formatMonitorMs,
-  formatMonitorPercent,
-  formatMonitorSuccessRateFromError,
+  formatMetricPercent,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
   tokensPerSecondFromTpm,
@@ -213,7 +211,6 @@ const props = withDefaults(
 )
 
 type AlignedSlot = { start: string; bucket?: MonitorMatrixBucket }
-type AxisSlot = { start: string; pad: boolean }
 
 const floatingTooltip = reactive({
   visible: false,
@@ -237,7 +234,7 @@ const updatedFormatter = computed(() => new Intl.DateTimeFormat(locale.value || 
 function slotTimeLabel(start: string, rangeLabel: string): string {
   if (!rangeLabel) return ''
   const startMs = Date.parse(start)
-  if (Number.isFinite(dataThroughMs.value) && Number.isFinite(startMs) && startMs + bucketMs.value > dataThroughMs.value) {
+  if (startMs <= dataThroughMs.value && startMs + bucketMs.value > dataThroughMs.value) {
     return t('channelMonitorV2.updatedTo', { time: updatedFormatter.value.format(dataThroughMs.value) })
   }
   return rangeLabel
@@ -249,30 +246,8 @@ function slotTimeLabelFor(slot: AlignedSlot): string {
   if (!slot.start) return ''
   return bucketRangeLabel(slot.start)
 }
-// Fixed slot count, matching the cards view: latest bucket with data sits at
-// the right edge; trailing empty/future slots are replaced by left padding so
-// the shared time axis keeps its column count and rows stay aligned.
-const allAxisSlots = computed<AxisSlot[]>(() => {
-  const starts = allBucketStarts.value
-  if (!starts.length) return []
-  const indexByKey = new Map<string, number>()
-  starts.forEach((start, index) => indexByKey.set(new Date(start).toISOString(), index))
-  let lastWithData = -1
-  for (const row of props.rows) {
-    for (const bucket of row.buckets || []) {
-      const key = new Date(bucket.bucket_start).toISOString()
-      const index = indexByKey.get(key)
-      if (index != null && index > lastWithData) lastWithData = index
-    }
-  }
-  // No traffic in the window: keep every slot as an unknown placeholder.
-  if (lastWithData < 0) return starts.map(start => ({ start, pad: false }))
-  const pad = starts.length - 1 - lastWithData
-  const padding: AxisSlot[] = Array.from({ length: pad }, () => ({ start: '', pad: true }))
-  return [...padding, ...starts.slice(0, lastWithData + 1).map(start => ({ start, pad: false }))]
-})
-/** Visible slots after X zoom (cursor-centered), not always the tail. */
-const visibleAxisSlots = computed(() => sliceByZoom(allAxisSlots.value, zoom.value))
+// Keep missing intervals at their real times, including gaps after the latest traffic.
+const visibleAxisSlots = computed(() => sliceByZoom(allBucketStarts.value, zoom.value))
 const tableStyle = computed(() => ({
   '--bucket-count': String(Math.max(1, visibleAxisSlots.value.length)),
   minWidth: zoomed.value ? `calc(260px + ${pulseMinWidth.value})` : '0',
@@ -300,16 +275,10 @@ const pulseStyle = computed(() => {
     minWidth: pulseMinWidth.value,
   }
 })
-const axisStart = computed(() => {
-  const first = visibleAxisSlots.value.find(slot => !slot.pad)
-  return first ? formatAxisTime(first.start) : '时间脉冲'
-})
+const axisStart = computed(() => visibleAxisSlots.value.length ? formatAxisTime(visibleAxisSlots.value[0]) : '—')
 const axisEnd = computed(() => {
-  for (let i = visibleAxisSlots.value.length - 1; i >= 0; i -= 1) {
-    const slot = visibleAxisSlots.value[i]
-    if (!slot.pad) return formatAxisTime(slot.start)
-  }
-  return ''
+  const axis = visibleAxisSlots.value
+  return axis.length ? formatAxisTime(axis[axis.length - 1]) : '—'
 })
 const bucketLabel = computed(() => {
   const minutes = props.coverage.bucket_seconds / 60
@@ -324,14 +293,15 @@ const alignedRows = computed(() => {
   const axis = visibleAxisSlots.value
   const indexByStart = new Map<string, number>()
   axis.forEach((slot, index) => {
-    if (!slot.pad) indexByStart.set(new Date(slot.start).toISOString(), index)
+    indexByStart.set(new Date(slot).toISOString(), index)
   })
   return props.rows.map((row) => {
-    const slots: AlignedSlot[] = axis.map(slot => (slot.pad ? { start: '' } : { start: slot.start }))
+    const slots: AlignedSlot[] = axis.map(start => ({ start }))
     for (const bucket of row.buckets || []) {
+      if (bucket.metrics.has_requests === false) continue
       const key = new Date(bucket.bucket_start).toISOString()
       const index = indexByStart.get(key)
-      if (index != null) slots[index] = { start: axis[index].start, bucket }
+      if (index != null) slots[index] = { start: axis[index], bucket }
     }
     return { row, slots }
   })
@@ -386,14 +356,6 @@ function rowKey(row: MonitorMatrixRow): string {
   return [row.platform, row.group_id || 0, row.model || ''].join(':')
 }
 
-function successRate(metrics: MonitorMetric): string {
-  // Empty traffic: no request count and no throughput signal.
-  // When throughput is hidden for privacy, still show success from error_rate.
-  const noCount = metrics.request_count <= 0
-  const noTP = (metrics.rpm || 0) <= 0 && (metrics.tpm || 0) <= 0
-  if (noCount && noTP && props.showThroughput) return '-'
-  return formatMonitorSuccessRateFromError(metrics.error_rate)
-}
 
 function formatScore(health: MonitorHealth): string {
   const score = healthModeScore(health, props.healthMode)
@@ -410,15 +372,15 @@ function bucketTooltipLines(bucket: MonitorMatrixBucket, start?: string): string
   const lines = [
     bucketRangeLabel(start || bucket.bucket_start),
     t('channelMonitorV2.matrix.scoreLine', { score: formatScore(bucket.health) }),
-    t('channelMonitorV2.metrics.successRateValue', { value: successRate(metrics) }),
+    t('channelMonitorV2.metrics.successRateValue', { value: formatMetricPercent(metrics, 'success_rate') }),
     t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(metrics.ttft) }),
   ]
   if (props.showThroughput) {
     lines.push(t('channelMonitorV2.metrics.tpsValue', { value: formatTps(metrics.tpm) }))
   }
   lines.push(
-    t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(metrics.cache_rate) }),
-    t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(metrics.error_rate) }),
+    t('channelMonitorV2.metrics.cacheRateValue', { value: formatMetricPercent(metrics, 'cache_rate') }),
+    t('channelMonitorV2.metrics.errorRateValue', { value: formatMetricPercent(metrics, 'error_rate') }),
   )
   if (props.showThroughput) {
     lines.push(t('channelMonitorV2.metrics.rpmValue', { value: formatRate(metrics.rpm) }))
@@ -467,9 +429,6 @@ function latencyPrivacy(metric: LatencyMetric) {
   return formatLatencyPrivacy(metric.p50_ms, metric.p90_ms, metric.avg_ms, metric.p95_ms)
 }
 
-function formatPercent(value: number) {
-  return formatMonitorPercent(value)
-}
 
 function formatRate(value: number) {
   return formatMonitorThroughput(value)
@@ -576,6 +535,8 @@ function formatBucketRange(value: string) {
   position: relative;
   min-width: 0;
 }
+.pulse-cell:is(.health-warning, .health-score6, .health-score5, .health-score4, .health-score3) { align-self: end; height: 75%; }
+.pulse-cell:is(.health-critical, .health-score2, .health-score1, .health-score0) { align-self: end; height: 50%; }
 .pulse-cell.has-data {
   cursor: help;
 }

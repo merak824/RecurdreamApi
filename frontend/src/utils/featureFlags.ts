@@ -70,7 +70,6 @@
  */
 import { useAppStore } from '@/stores/app'
 import type { PublicSettings } from '@/types'
-import { DEFAULT_INTERVAL_SECONDS } from '@/constants/channelMonitor'
 
 export type FeatureFlagMode = 'opt-in' | 'opt-out'
 
@@ -203,8 +202,8 @@ export function isChannelMonitorV2Mode(): boolean {
 
 export function getChannelMonitorRefreshIntervalSeconds(): number {
   const appStore = useAppStore()
-  const configured = appStore.cachedPublicSettings?.channel_monitor_default_interval_seconds
-  return configured && configured > 0 ? configured : DEFAULT_INTERVAL_SECONDS
+  const configured = appStore.cachedPublicSettings?.channel_monitor_v1_page_refresh_interval_seconds
+  return configured && configured > 0 ? configured : 60
 }
 
 /** Hide RPM/TPM on user-facing monitor (scale privacy). Admin always shows full metrics. */

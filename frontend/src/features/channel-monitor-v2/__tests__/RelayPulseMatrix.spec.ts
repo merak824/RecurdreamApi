@@ -66,6 +66,9 @@ const health: MonitorHealth = {
 
 function metrics(requestCount: number): MonitorMetric {
   return {
+    has_requests: true,
+    success_rate: 0.8,
+    cache_rate_available: true,
     success_requests: requestCount ? requestCount - 1 : 0,
     error_requests: requestCount ? 1 : 0,
     request_count: requestCount,
@@ -115,14 +118,13 @@ describe('RelayPulseMatrix', () => {
 
     const cells = wrapper.findAll('.pulse-cell')
     expect(cells).toHaveLength(3)
-    // Latest bucket with data sits at the right edge; the empty slot pads on
-    // the left so the shared axis keeps its fixed column count.
-    expect(cells[0].classes()).toContain('health-unknown')
-    expect(cells[0].text()).toContain('暂无数据')
+    // Empty trailing slots must not shift older traffic into the present.
+    expect(cells[2].classes()).toContain('health-unknown')
+    expect(cells[2].text()).toContain('无流量')
     // Hover tooltip content (privacy-safe: no absolute request/error counts)
-    const tip = cells[1].text()
+    const tip = cells[0].text()
     expect(tip).toContain('成功率')
-    expect(tip).toContain('90.0%')
+    expect(tip).toContain('80.0%')
     expect(tip).toContain('首 Token')
     expect(tip).toContain('每秒 Token')
     expect(tip).toContain('缓存率')
@@ -137,12 +139,12 @@ describe('RelayPulseMatrix', () => {
     expect(header).toContain('每秒 Token')
     expect(header).toContain('缓存率')
     // Multi-band class from score 52 → score5
-    expect(cells[1].classes().some((c) => c.startsWith('health-score'))).toBe(true)
+    expect(cells[0].classes().some((c) => c.startsWith('health-score'))).toBe(true)
     // Redacted user payloads may have request_count=0 but still include score.
-    expect(cells[2].classes().some((c) => c.startsWith('health-score'))).toBe(true)
+    expect(cells[1].classes().some((c) => c.startsWith('health-score'))).toBe(true)
 
     // No click-to-open modal
-    await cells[1].trigger('click')
+    await cells[0].trigger('click')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
@@ -177,10 +179,10 @@ describe('RelayPulseMatrix', () => {
     const cells = wrapper.findAll('.pulse-cell')
     expect(cells).toHaveLength(3)
     // 00:00–00:01 is finalized → range label.
-    expect(cells[1].text()).not.toContain('更新至')
+    expect(cells[0].text()).not.toContain('更新至')
     // 00:01–00:02 is still rolling (ends after data_through) → refreshed time.
-    expect(cells[2].text()).toContain('更新至')
-    expect(cells[2].text()).not.toContain(' - ')
+    expect(cells[1].text()).toContain('更新至')
+    expect(cells[1].text()).not.toContain(' - ')
   })
 })
 

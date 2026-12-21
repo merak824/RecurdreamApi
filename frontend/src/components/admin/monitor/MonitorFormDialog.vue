@@ -149,6 +149,15 @@
       </div>
 
       <div>
+        <label class="input-label" for="monitor-billing-group">{{ t('admin.channelMonitor.form.billingGroup') }}</label>
+        <select id="monitor-billing-group" v-model="form.group_id" class="input">
+          <option :value="null">{{ t('admin.channelMonitor.form.unbound') }}</option>
+          <option v-if="form.group_id && !billingOptions.some(g => g.id === form.group_id)" :value="form.group_id">#{{ form.group_id }}</option>
+          <option v-for="g in billingOptions" :key="g.id" :value="g.id">{{ g.name }} (#{{ g.id }})</option>
+        </select>
+        <p v-if="groupsFailed" class="mt-1 text-xs text-red-500">{{ t('admin.channelMonitor.form.groupsFailed') }}</p>
+      </div>
+      <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.groupName') }}</label>
         <input v-model="form.group_name" type="text" class="input" :placeholder="t('admin.channelMonitor.form.groupNamePlaceholder')" />
       </div>
@@ -156,7 +165,7 @@
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.intervalSeconds') }} <span class="text-red-500">*</span></label>
         <input v-model.number="form.interval_seconds" type="number" min="15" max="3600" required class="input" />
-        <p class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.intervalSecondsHint') }}</p>
+        <p class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.intervalSecondsHint', { seconds: form.interval_seconds }) }}</p>
       </div>
 
       <div>
@@ -250,7 +259,7 @@ import type {
   UpdateParams,
 } from '@/api/admin/channelMonitor'
 import type { ChannelMonitorTemplate } from '@/api/admin/channelMonitorTemplate'
-import type { ApiKey } from '@/types'
+import type { AdminGroup, ApiKey } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Select from '@/components/common/Select.vue'
@@ -330,6 +339,7 @@ interface MonitorForm {
   api_key: string
   primary_model: string
   extra_models: string[]
+  group_id: number | null
   group_name: string
   interval_seconds: number
   jitter_seconds: number
@@ -351,6 +361,7 @@ const form = reactive<MonitorForm>({
   api_key: '',
   primary_model: '',
   extra_models: [],
+  group_id: null,
   group_name: '',
   interval_seconds: systemDefaultInterval.value,
   jitter_seconds: 0,
@@ -669,6 +680,19 @@ watch(
   { immediate: true },
 )
 
+const billingGroups = ref<AdminGroup[]>([])
+const groupsFailed = ref(false)
+const billingOptions = computed(() => billingGroups.value.filter(g => g.platform === form.provider || g.platform === 'composite'))
+async function loadBillingGroups() {
+  groupsFailed.value = false
+  try {
+    billingGroups.value = await adminAPI.groups.getAll()
+  } catch {
+    billingGroups.value = []
+    groupsFailed.value = true
+  }
+}
+
 function selectProvider(provider: Provider) {
   if (form.provider === provider) return
   const previousProvider = form.provider
@@ -679,6 +703,7 @@ function selectProvider(provider: Provider) {
   const clearPrevDefaultEndpoint =
     !!PROVIDER_DEFAULT_ENDPOINTS[previousProvider] && form.endpoint === PROVIDER_DEFAULT_ENDPOINTS[previousProvider]
   form.provider = provider
+  form.group_id = null
   // 关联账号与平台绑定：切换 provider 时显式清空（这是唯一主动清空的入口）。
   form.account_id = null
   pinnedAccount.value = null
@@ -740,6 +765,7 @@ function resetForm() {
   form.api_key = ''
   form.primary_model = ''
   form.extra_models = []
+  form.group_id = null
   form.group_name = ''
   form.interval_seconds = systemDefaultInterval.value
   form.jitter_seconds = 0
@@ -762,6 +788,7 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.api_key = ''
   form.primary_model = m.primary_model
   form.extra_models = [...(m.extra_models || [])]
+  form.group_id = m.group_id ?? null
   form.group_name = m.group_name || ''
   form.interval_seconds = m.interval_seconds || systemDefaultInterval.value
   form.jitter_seconds = m.jitter_seconds || 0
@@ -779,6 +806,7 @@ watch(
   () => [props.show, props.monitor] as const,
   ([show, m]) => {
     if (!show) return
+    void loadBillingGroups()
     void loadTemplates()
     if (m) loadFromMonitor(m)
     else resetForm()
@@ -830,6 +858,7 @@ function buildPayload(): CreateParams {
     api_key: usesProbePart.value ? form.api_key.trim() : '',
     primary_model: usesProbePart.value ? form.primary_model.trim() : 'quota',
     extra_models: usesProbePart.value ? form.extra_models : [],
+    group_id: form.group_id,
     group_name: form.group_name.trim(),
     enabled: form.enabled,
     interval_seconds: form.interval_seconds,
@@ -861,7 +890,7 @@ async function handleSubmit() {
     const target = editing.value
     if (target) {
       const { api_key, ...rest } = buildPayload()
-      const req: UpdateParams = { ...rest }
+      const req: UpdateParams = { ...rest, group_id: form.group_id ?? 0 }
       // Only send api_key if user typed a new value
       if (api_key) req.api_key = api_key
       // template_id=null 用 clear_template=true 明确告诉后端清空（pointer 语义）

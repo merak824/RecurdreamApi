@@ -302,7 +302,7 @@ func TestStop_DrainsAllGoroutines(t *testing.T) {
 func TestStop_WaitsForInFlightCheck(t *testing.T) {
 	svc := &stubMonitorSvc{
 		runCalled:  make(chan int64, 1),
-		runHoldFor: 200 * time.Millisecond,
+		runHoldFor: time.Minute,
 	}
 	r := newRunnerForTest(svc)
 	r.Start()
@@ -314,18 +314,35 @@ func TestStop_WaitsForInFlightCheck(t *testing.T) {
 		t.Fatal("first fire never happened")
 	}
 
-	start := time.Now()
+	// Cancellation must interrupt a minute-long check and drain the pool.
 	stoppedWithin(t, r, 3*time.Second)
-	elapsed := time.Since(start)
-	// Stop 必须等待 in-flight check 跑完（runHoldFor=200ms），耗时下界约 100ms。
-	if elapsed < 100*time.Millisecond {
-		t.Fatalf("Stop returned too fast (%v); did not wait for in-flight check", elapsed)
+	if !r.tryAcquireInFlight(1) {
+		t.Fatal("check was not drained")
+	}
+	r.releaseInFlight(1)
+}
+
+func TestRunnerModeCancellationDrainsActiveProbe(t *testing.T) {
+	svc := &stubMonitorSvc{runCalled: make(chan int64, 1), runHoldFor: time.Minute}
+	r := newRunnerForTest(svc)
+	r.Start()
+	defer r.Stop()
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx, done, ok := r.beginCheck(parent)
+	if !ok {
+		t.Fatal("check should start in V1")
+	}
+	finished := make(chan struct{})
+	go func() { defer close(finished); defer done(); <-ctx.Done() }()
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("active check did not cancel")
 	}
 }
 
-// TestInFlight_PoolFullReleasesSlot 直接驱动 fire 路径，模拟 pool.TrySubmit 失败时 inFlight 必须释放。
-// 用一个小型 stub pool 替换 r.pool 不便（pond.Pool 是接口但 mock 麻烦），
-// 改为：占满 inFlight 后直接 fire，验证不会在 inFlight 空槽时永久卡住。
 func TestInFlight_AcquireReleaseSymmetric(t *testing.T) {
 	svc := &stubMonitorSvc{}
 	r := newRunnerForTest(svc)

@@ -23,12 +23,12 @@ func (r *channelMonitorV2Repository) GetConfig(ctx context.Context) (*service.Ch
 	var cfg service.ChannelMonitorV2Config
 	var platforms, thresholds []byte
 	err := r.db.QueryRowContext(ctx, `
-		SELECT version, enabled, refresh_interval_seconds, platforms, group_ids,
+		SELECT version, enabled, refresh_interval_seconds, page_refresh_interval_seconds, platforms, group_ids,
 		       COALESCE(ignored_error_categories, '{}'),
 		       COALESCE(health_thresholds, '{}'::jsonb),
 		       updated_at, updated_by
 		FROM channel_monitor_v2_config WHERE id = 1`).Scan(
-		&cfg.Version, &cfg.Enabled, &cfg.RefreshIntervalSeconds, &platforms,
+		&cfg.Version, &cfg.Enabled, &cfg.RefreshIntervalSeconds, &cfg.PageRefreshIntervalSeconds, &platforms,
 		pq.Array(&cfg.GroupIDs), pq.Array(&cfg.IgnoredErrorCategories),
 		&thresholds,
 		&cfg.UpdatedAt, &cfg.UpdatedBy,
@@ -67,17 +67,17 @@ func (r *channelMonitorV2Repository) UpdateConfig(ctx context.Context, cfg servi
 	var raw, rawThresholds []byte
 	err = r.db.QueryRowContext(ctx, `
 		UPDATE channel_monitor_v2_config
-		SET version = version + 1, enabled = $1, refresh_interval_seconds = $2,
-		    platforms = $3, group_ids = $4, ignored_error_categories = $5,
-		    health_thresholds = $6, updated_by = $7, updated_at = NOW()
-		WHERE id = 1 AND version = $8
-		RETURNING version, enabled, refresh_interval_seconds, platforms, group_ids,
+		SET version = version + 1, enabled = $1, refresh_interval_seconds = $2, page_refresh_interval_seconds = $3,
+		    platforms = $4, group_ids = $5, ignored_error_categories = $6,
+		    health_thresholds = $7, updated_by = $8, updated_at = NOW()
+		WHERE id = 1 AND version = $9
+		RETURNING version, enabled, refresh_interval_seconds, page_refresh_interval_seconds, platforms, group_ids,
 		          COALESCE(ignored_error_categories, '{}'),
 		          COALESCE(health_thresholds, '{}'::jsonb),
 		          updated_at, updated_by`,
-		cfg.Enabled, cfg.RefreshIntervalSeconds, platforms, pq.Array(cfg.GroupIDs),
+		cfg.Enabled, cfg.RefreshIntervalSeconds, cfg.PageRefreshIntervalSeconds, platforms, pq.Array(cfg.GroupIDs),
 		pq.Array(cfg.IgnoredErrorCategories), thresholds, cfg.UpdatedBy, expectedVersion,
-	).Scan(&updated.Version, &updated.Enabled, &updated.RefreshIntervalSeconds, &raw,
+	).Scan(&updated.Version, &updated.Enabled, &updated.RefreshIntervalSeconds, &updated.PageRefreshIntervalSeconds, &raw,
 		pq.Array(&updated.GroupIDs), pq.Array(&updated.IgnoredErrorCategories),
 		&rawThresholds,
 		&updated.UpdatedAt, &updated.UpdatedBy)
@@ -1355,7 +1355,7 @@ func (a *metricAccumulator) metric(minutes float64, admin bool) service.ChannelM
 	if minutes <= 0 {
 		minutes = 1
 	}
-	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, CacheRateAvailable: denom > 0, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
+	m := service.ChannelMonitorV2Metric{HasRequests: requests > 0, SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, CacheRateAvailable: denom > 0, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
 	if requests > 0 {
 		m.ErrorRate = float64(a.errors) / float64(requests)
 		m.SuccessRate = float64(a.success) / float64(requests)

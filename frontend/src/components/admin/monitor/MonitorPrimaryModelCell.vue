@@ -9,7 +9,7 @@
           class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
           :class="statusBadgeClass(row.primary_status)"
         >
-          {{ statusLabel(row.primary_status) }}
+          {{ row.stale ? t('channelMonitorV2.cards.expired') : statusLabel(row.primary_status) }}
         </span>
       </template>
       <div class="space-y-2">
@@ -19,7 +19,7 @@
             class="ml-1 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium"
             :class="statusBadgeClass(row.primary_status)"
           >
-            {{ statusLabel(row.primary_status) }}
+            {{ row.stale ? t('channelMonitorV2.cards.expired') : statusLabel(row.primary_status) }}
           </span>
         </div>
         <div v-if="(row.extra_models?.length ?? 0) === 0" class="text-[11px] text-gray-300">

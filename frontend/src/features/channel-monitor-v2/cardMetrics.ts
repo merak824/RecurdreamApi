@@ -1,26 +1,34 @@
-import type { HealthState, MonitorConfig, MonitorMatrixBucket, MonitorMetric } from '@/api/channelMonitorV2'
+import type { HealthState, MonitorHealth, MonitorMatrixBucket, MonitorMetric } from '@/api/channelMonitorV2'
 import { formatMonitorMs } from './monitorFormat'
 
-export type CardThresholds = Pick<MonitorConfig['health_thresholds'], 'warning_ttft_ms' | 'critical_ttft_ms'>
+export function probeState(status: string): HealthState {
+  if (status === 'operational') return 'healthy'
+  if (status === 'degraded') return 'warning'
+  if (status === 'failed' || status === 'error') return 'critical'
+  return 'unknown'
+}
 
-// V2 redacts request counts for non-admins. Only a missing time slot denotes no traffic.
-export function cardMetrics(metrics: MonitorMetric, thresholds: CardThresholds) {
-  const error = metrics.error_rate
-  const ttft = metrics.ttft.avg_ms
-  const availabilityState = error <= 0.3 ? 'healthy' : error <= 0.7 ? 'warning' : 'critical'
-  const latencyState = ttft == null ? 'unknown' : ttft >= thresholds.critical_ttft_ms ? 'critical'
-    : ttft >= thresholds.warning_ttft_ms ? 'warning' : 'healthy'
-  const states: HealthState[] = [availabilityState, latencyState]
-  const status = states.includes('critical') ? 'critical' : states.includes('warning') ? 'warning' : 'healthy'
+export function availabilityState(percent: number): HealthState {
+  return percent >= 70 ? 'healthy' : percent >= 30 ? 'warning' : 'critical'
+}
+
+// Counts are redacted for ordinary users. Ignored errors affect the server's
+// health score but never increase success_rate.
+export function cardMetrics(metrics: MonitorMetric, health: MonitorHealth) {
+  const active = metrics.has_requests !== false
+  const ttft = metrics.ttft.p50_ms
+  const unknown: HealthState = 'unknown'
   return {
-    status, availabilityState, latencyState,
-    availability: `${((1 - error) * 100).toFixed(1)}%`,
-    cache: metrics.cache_rate_available ? `${(metrics.cache_rate * 100).toFixed(1)}%` : '—',
-    latency: ttft == null ? '—' : formatMonitorMs(ttft),
+    status: active ? health.overall : unknown,
+    availabilityState: active ? health.error_rate : unknown,
+    latencyState: active ? health.ttft : unknown,
+    availability: active && metrics.success_rate != null ? (metrics.success_rate * 100).toFixed(1) + '%' : '—',
+    cache: active && metrics.cache_rate_available ? (metrics.cache_rate * 100).toFixed(1) + '%' : '—',
+    latency: !active || ttft == null ? '—' : formatMonitorMs(ttft),
   }
 }
 
-export function alignedMetrics(starts: string[], buckets: MonitorMatrixBucket[]) {
-  const byStart = new Map(buckets.map(b => [Date.parse(b.bucket_start), b.metrics]))
+export function alignedBuckets(starts: string[], buckets: MonitorMatrixBucket[]) {
+  const byStart = new Map(buckets.filter(b => b.metrics.has_requests !== false).map(b => [Date.parse(b.bucket_start), b]))
   return starts.map(start => byStart.get(Date.parse(start)))
 }

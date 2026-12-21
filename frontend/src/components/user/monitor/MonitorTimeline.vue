@@ -63,9 +63,9 @@ interface Bar {
 // 长绿(正常) > 中黄(降级) > 短红(失败/系统错误) > 很短灰(未测试)。
 const STATUS_HEIGHT: Record<string, number> = {
   operational: 100,
-  degraded: 65,
-  failed: 35,
-  error: 35,
+  degraded: 75,
+  failed: 50,
+  error: 50,
   empty: 15,
 }
 

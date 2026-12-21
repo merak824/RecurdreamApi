@@ -142,9 +142,13 @@ func (f *ChannelMonitorQuotaFetcher) Fetch(ctx context.Context, accountID int64)
 
 	// singleflight 合并同账号并发抓取；脱离调用方 ctx（仿 CN 配额服务），
 	// 避免某个监控的取消波及共享同一账号的其他监控。
+	scope, ok := ctx.Value(monitorModeScopeKey{}).(context.Context)
+	if !ok {
+		scope = context.Background()
+	}
 	key := "monitor-quota:" + strconv.FormatInt(accountID, 10)
 	ch := f.flight.DoChan(key, func() (any, error) {
-		return f.fetchShared(accountID), nil
+		return f.fetchSharedInMode(scope, accountID), nil
 	})
 	select {
 	case <-ctx.Done():
@@ -169,13 +173,22 @@ func (f *ChannelMonitorQuotaFetcher) Fetch(ctx context.Context, accountID int64)
 // 这次重查一定命中，所以合并是确定的而不是尽力而为：storeSnapshot 发生在本函数
 // 返回之前，而 singleflight 删 key 发生在返回之后，因此「能新起一次飞行」必然蕴含
 // 「上一次的快照已经可见」。
+type monitorModeScopeKey struct{}
+
 func (f *ChannelMonitorQuotaFetcher) fetchShared(accountID int64) *domain.MonitorQuotaSnapshot {
+	return f.fetchSharedInMode(context.Background(), accountID)
+}
+
+func (f *ChannelMonitorQuotaFetcher) fetchSharedInMode(scope context.Context, accountID int64) *domain.MonitorQuotaSnapshot {
 	if cached, ok := f.cachedSnapshot(accountID, time.Now()); ok {
 		return cached
 	}
-	fetchCtx, cancel := context.WithTimeout(context.Background(), monitorQuotaFetchTimeout)
+	fetchCtx, cancel := context.WithTimeout(scope, monitorQuotaFetchTimeout)
 	defer cancel()
 	snapshot := f.fetchUncached(fetchCtx, accountID, time.Now())
+	if scope.Err() != nil {
+		return snapshot
+	}
 	// 失败也进短 TTL 负缓存：凭据失效/故障期间不必每次调度都打上游。
 	ttl := monitorQuotaFetchCacheTTL
 	if !snapshot.Success {

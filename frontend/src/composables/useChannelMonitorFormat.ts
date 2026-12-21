@@ -42,6 +42,7 @@ const HSL_SATURATION = 72
 const HSL_LIGHTNESS = 42
 
 export interface AvailabilityRow {
+  has_availability_7d?: boolean
   primary_status: MonitorStatus | ''
   availability_7d: number | null | undefined
 }
@@ -213,7 +214,7 @@ export function useChannelMonitorFormat() {
   }
 
   function formatAvailability(row: AvailabilityRow): string {
-    if (!row.primary_status) return '-'
+    if (!(row.has_availability_7d ?? !!row.primary_status)) return '-'
     return formatPercent(row.availability_7d)
   }
 

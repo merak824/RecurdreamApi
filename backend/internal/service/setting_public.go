@@ -231,6 +231,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyChannelMonitorEnabled,
 		SettingKeyChannelMonitorMode,
 		SettingKeyChannelMonitorDefaultIntervalSeconds,
+		SettingKeyChannelMonitorV1PageRefreshIntervalSeconds,
 		SettingKeyChannelMonitorHideThroughput,
 		SettingKeyChannelMonitorShowQuota,
 		SettingKeyChannelMonitorHideUserRanking,
@@ -358,12 +359,13 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		BalanceLowNotifyThreshold:           balanceLowNotifyThreshold,
 		BalanceLowNotifyRechargeURL:         settings[SettingKeyBalanceLowNotifyRechargeURL],
 
-		ChannelMonitorEnabled:                !isFalseSettingValue(settings[SettingKeyChannelMonitorEnabled]),
-		ChannelMonitorMode:                   normalizeChannelMonitorMode(settings[SettingKeyChannelMonitorMode]),
-		ChannelMonitorDefaultIntervalSeconds: parseChannelMonitorInterval(settings[SettingKeyChannelMonitorDefaultIntervalSeconds]),
-		ChannelMonitorHideThroughput:         !isFalseSettingValue(settings[SettingKeyChannelMonitorHideThroughput]),
-		ChannelMonitorShowQuota:              settings[SettingKeyChannelMonitorShowQuota] == "true",
-		ChannelMonitorHideUserRanking:        isTrueSettingValue(settings[SettingKeyChannelMonitorHideUserRanking]),
+		ChannelMonitorEnabled:                      !isFalseSettingValue(settings[SettingKeyChannelMonitorEnabled]),
+		ChannelMonitorMode:                         normalizeChannelMonitorMode(settings[SettingKeyChannelMonitorMode]),
+		ChannelMonitorDefaultIntervalSeconds:       parseChannelMonitorInterval(settings[SettingKeyChannelMonitorDefaultIntervalSeconds]),
+		ChannelMonitorV1PageRefreshIntervalSeconds: parseChannelMonitorInterval(settings[SettingKeyChannelMonitorV1PageRefreshIntervalSeconds]),
+		ChannelMonitorHideThroughput:               !isFalseSettingValue(settings[SettingKeyChannelMonitorHideThroughput]),
+		ChannelMonitorShowQuota:                    settings[SettingKeyChannelMonitorShowQuota] == "true",
+		ChannelMonitorHideUserRanking:              isTrueSettingValue(settings[SettingKeyChannelMonitorHideUserRanking]),
 
 		AvailableChannelsEnabled: settings[SettingKeyAvailableChannelsEnabled] == "true",
 
@@ -456,13 +458,17 @@ func (r ChannelMonitorRuntime) PassiveAggregationAllowed() bool {
 // GetChannelMonitorRuntime reads the channel monitor feature flags directly from
 // the settings store. Fail-open: on error returns Enabled=true, Mode=v1, default interval.
 func (s *SettingService) GetChannelMonitorRuntime(ctx context.Context) ChannelMonitorRuntime {
+	rt, err := s.readChannelMonitorRuntime(ctx)
+	if err == nil {
+		return rt
+	}
+	return ChannelMonitorRuntime{Enabled: true, Mode: defaultChannelMonitorMode, DefaultIntervalSeconds: channelMonitorIntervalFallback, HideThroughput: true}
+}
+
+// A scheduler cannot treat a transient settings read failure as a switch to V1.
+func (s *SettingService) readChannelMonitorRuntime(ctx context.Context) (ChannelMonitorRuntime, error) {
 	if s == nil || s.settingRepo == nil {
-		return ChannelMonitorRuntime{
-			Enabled:                true,
-			Mode:                   defaultChannelMonitorMode,
-			DefaultIntervalSeconds: channelMonitorIntervalFallback,
-			HideThroughput:         true,
-		}
+		return ChannelMonitorRuntime{}, ErrChannelMonitorDisabled
 	}
 	vals, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyChannelMonitorEnabled,
@@ -473,12 +479,7 @@ func (s *SettingService) GetChannelMonitorRuntime(ctx context.Context) ChannelMo
 		SettingKeyChannelMonitorHideUserRanking,
 	})
 	if err != nil {
-		return ChannelMonitorRuntime{
-			Enabled:                true,
-			Mode:                   defaultChannelMonitorMode,
-			DefaultIntervalSeconds: channelMonitorIntervalFallback,
-			HideThroughput:         true,
-		}
+		return ChannelMonitorRuntime{}, err
 	}
 	return ChannelMonitorRuntime{
 		Enabled:                !isFalseSettingValue(vals[SettingKeyChannelMonitorEnabled]),
@@ -487,7 +488,7 @@ func (s *SettingService) GetChannelMonitorRuntime(ctx context.Context) ChannelMo
 		HideThroughput:         !isFalseSettingValue(vals[SettingKeyChannelMonitorHideThroughput]),
 		ShowQuota:              vals[SettingKeyChannelMonitorShowQuota] == "true",
 		HideUserRanking:        isTrueSettingValue(vals[SettingKeyChannelMonitorHideUserRanking]),
-	}
+	}, nil
 }
 
 // AvailableChannelsRuntime is the lightweight view of the available-channels feature
@@ -625,9 +626,11 @@ type PublicSettingsInjectionPayload struct {
 	// Feature flags — MUST match the opt-in/opt-out registry in
 	// frontend/src/utils/featureFlags.ts. Missing a field here is the bug
 	// that hid the "可用渠道" menu on page refresh.
-	ChannelMonitorEnabled                bool   `json:"channel_monitor_enabled"`
-	ChannelMonitorMode                   string `json:"channel_monitor_mode"`
-	ChannelMonitorDefaultIntervalSeconds int    `json:"channel_monitor_default_interval_seconds"`
+	ChannelMonitorEnabled                      bool   `json:"channel_monitor_enabled"`
+	ChannelMonitorMode                         string `json:"channel_monitor_mode"`
+	ChannelMonitorDefaultIntervalSeconds       int    `json:"channel_monitor_default_interval_seconds"`
+	ChannelMonitorV1PageRefreshIntervalSeconds int    `json:"channel_monitor_v1_page_refresh_interval_seconds"`
+
 	// ChannelMonitorHideThroughput is public so the user UI can hide RPM/TPM
 	// without waiting for API redaction alone (defense in depth).
 	ChannelMonitorHideThroughput bool `json:"channel_monitor_hide_throughput"`
@@ -716,20 +719,21 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		BalanceLowNotifyThreshold:           settings.BalanceLowNotifyThreshold,
 		BalanceLowNotifyRechargeURL:         settings.BalanceLowNotifyRechargeURL,
 
-		ChannelMonitorEnabled:                settings.ChannelMonitorEnabled,
-		ChannelMonitorMode:                   settings.ChannelMonitorMode,
-		ChannelMonitorDefaultIntervalSeconds: settings.ChannelMonitorDefaultIntervalSeconds,
-		ChannelMonitorHideThroughput:         settings.ChannelMonitorHideThroughput,
-		ChannelMonitorShowQuota:              settings.ChannelMonitorShowQuota,
-		ChannelMonitorHideUserRanking:        settings.ChannelMonitorHideUserRanking,
-		AvailableChannelsEnabled:             settings.AvailableChannelsEnabled,
-		SubscriptionEnabled:                  settings.SubscriptionEnabled,
-		ModelPlazaEnabled:                    settings.ModelPlazaEnabled,
-		ModelPlazaRequireAuth:                settings.ModelPlazaRequireAuth,
-		PluginManagementEnabled:              settings.PluginManagementEnabled,
-		AffiliateEnabled:                     settings.AffiliateEnabled,
-		RiskControlEnabled:                   settings.RiskControlEnabled,
-		AllowUserViewErrorRequests:           settings.AllowUserViewErrorRequests,
+		ChannelMonitorEnabled:                      settings.ChannelMonitorEnabled,
+		ChannelMonitorMode:                         settings.ChannelMonitorMode,
+		ChannelMonitorDefaultIntervalSeconds:       settings.ChannelMonitorDefaultIntervalSeconds,
+		ChannelMonitorV1PageRefreshIntervalSeconds: settings.ChannelMonitorV1PageRefreshIntervalSeconds,
+		ChannelMonitorHideThroughput:               settings.ChannelMonitorHideThroughput,
+		ChannelMonitorShowQuota:                    settings.ChannelMonitorShowQuota,
+		ChannelMonitorHideUserRanking:              settings.ChannelMonitorHideUserRanking,
+		AvailableChannelsEnabled:                   settings.AvailableChannelsEnabled,
+		SubscriptionEnabled:                        settings.SubscriptionEnabled,
+		ModelPlazaEnabled:                          settings.ModelPlazaEnabled,
+		ModelPlazaRequireAuth:                      settings.ModelPlazaRequireAuth,
+		PluginManagementEnabled:                    settings.PluginManagementEnabled,
+		AffiliateEnabled:                           settings.AffiliateEnabled,
+		RiskControlEnabled:                         settings.RiskControlEnabled,
+		AllowUserViewErrorRequests:                 settings.AllowUserViewErrorRequests,
 	}, nil
 }
 

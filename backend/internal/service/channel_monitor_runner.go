@@ -53,11 +53,12 @@ type ChannelMonitorRunner struct {
 	parentCtx    context.Context
 	parentCancel context.CancelFunc
 
-	mu      sync.Mutex
-	tasks   map[int64]*scheduledMonitor
-	wg      sync.WaitGroup
-	started bool
-	stopped bool
+	lifecycle sync.Mutex // serializes activation, pause and shutdown
+	mu        sync.Mutex
+	tasks     map[int64]*scheduledMonitor
+	wg        sync.WaitGroup
+	started   bool
+	stopped   bool
 
 	// inFlight 跟踪正在执行的 monitor.ID。fire 调度前会检查避免重复提交，
 	// 防止单次检测耗时 > interval 时同一 monitor 被并发执行。
@@ -100,43 +101,48 @@ func NewChannelMonitorRunner(svc *ChannelMonitorService, settingService *Setting
 
 // newChannelMonitorRunner 内部构造，接受最小化接口，便于单元测试注入 stub。
 func newChannelMonitorRunner(svc monitorRunnerSvc, settingService *SettingService) *ChannelMonitorRunner {
-	ctx, cancel := context.WithCancel(context.Background())
 	return &ChannelMonitorRunner{
 		svc:            svc,
 		settingService: settingService,
 		pool:           pond.NewPool(monitorWorkerConcurrency),
-		parentCtx:      ctx,
-		parentCancel:   cancel,
 		tasks:          make(map[int64]*scheduledMonitor),
 		inFlight:       make(map[int64]struct{}),
 	}
 }
 
-// Start 加载所有 enabled monitor 并为每个建立独立定时任务。
-// 调用方需保证只调一次（wire ProvideChannelMonitorRunner 内只调一次）。
+// Start activates V1. Each activation gets a fresh cancellation scope.
 func (r *ChannelMonitorRunner) Start() {
-	if r == nil || r.svc == nil {
-		return
+	if r != nil {
+		r.activate()
 	}
-	r.mu.Lock()
-	if r.started || r.stopped {
-		r.mu.Unlock()
-		return
-	}
-	r.started = true
-	r.mu.Unlock()
+}
 
+func (r *ChannelMonitorRunner) activate() bool {
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	r.mu.Lock()
+	if r.started || r.stopped || r.svc == nil {
+		r.mu.Unlock()
+		return true
+	}
+	// Serialize CRUD hooks with the initial snapshot so it cannot overwrite a newer edit.
 	ctx, cancel := context.WithTimeout(context.Background(), monitorStartupLoadTimeout)
 	defer cancel()
 	enabled, err := r.svc.ListEnabledMonitors(ctx)
 	if err != nil {
-		slog.Error("channel_monitor: load enabled monitors failed at startup", "error", err)
-		return
+		r.mu.Unlock()
+		slog.Error("channel_monitor: load enabled monitors failed", "error", err)
+		return false
 	}
+	r.parentCtx, r.parentCancel = context.WithCancel(context.Background())
+	r.started = true
 	for _, m := range enabled {
-		r.Schedule(m)
+		if m != nil && m.Enabled && !m.APIKeyDecryptFailed {
+			r.scheduleLocked(m)
+		}
 	}
-	slog.Info("channel_monitor: runner started", "scheduled_tasks", len(enabled))
+	r.mu.Unlock()
+	return true
 }
 
 // Schedule 为指定监控创建（或重置）独立定时任务。
@@ -151,6 +157,14 @@ func (r *ChannelMonitorRunner) Schedule(m *ChannelMonitor) {
 		r.Unschedule(m.ID)
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.started && !r.stopped {
+		r.scheduleLocked(m)
+	}
+}
+
+func (r *ChannelMonitorRunner) scheduleLocked(m *ChannelMonitor) {
 	interval := time.Duration(m.IntervalSeconds) * time.Second
 	if interval <= 0 {
 		// Create/Update 已通过 validateInterval 校验区间，正常路径不可能到这里。
@@ -164,21 +178,6 @@ func (r *ChannelMonitorRunner) Schedule(m *ChannelMonitor) {
 		jitter = 0
 	}
 
-	r.mu.Lock()
-	if r.stopped {
-		r.mu.Unlock()
-		return
-	}
-	if !r.started {
-		// Start 之前调用 Schedule 通常意味着 wire 顺序错乱：
-		// 当前 wire 顺序是 SetScheduler → Start，CRUD 钩子最早也只能在请求到达时触发，
-		// 此时 Start 早已完成。出现此分支时把 monitor 信息打出来便于排查，
-		// 不入队、不缓存——交给运维通过重启或修复 wire 解决。
-		r.mu.Unlock()
-		slog.Warn("channel_monitor: schedule before runner started, skip",
-			"monitor_id", m.ID, "name", m.Name)
-		return
-	}
 	if existing, ok := r.tasks[m.ID]; ok {
 		existing.cancel()
 	}
@@ -192,7 +191,6 @@ func (r *ChannelMonitorRunner) Schedule(m *ChannelMonitor) {
 	}
 	r.tasks[m.ID] = task
 	r.wg.Add(1)
-	r.mu.Unlock()
 
 	go r.runScheduled(ctx, task)
 }
@@ -214,23 +212,47 @@ func (r *ChannelMonitorRunner) Unschedule(id int64) {
 	}
 }
 
-// Stop 优雅停止：取消所有任务、关闭池。
-func (r *ChannelMonitorRunner) Stop() {
-	if r == nil {
-		return
-	}
+// pause also drains queued workers and manual checks before V2 may start.
+func (r *ChannelMonitorRunner) pause(permanent bool) {
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
 	r.mu.Lock()
 	if r.stopped {
 		r.mu.Unlock()
 		return
 	}
-	r.stopped = true
-	r.parentCancel()
-	r.tasks = nil
+	r.stopped = permanent
+	r.started = false
+	if r.parentCancel != nil {
+		r.parentCancel()
+	}
+	clear(r.tasks)
 	r.mu.Unlock()
-
 	r.wg.Wait()
-	r.pool.StopAndWait()
+	if permanent {
+		r.pool.StopAndWait()
+	}
+}
+
+func (r *ChannelMonitorRunner) Stop() {
+	if r != nil {
+		r.pause(true)
+	}
+}
+
+// Include manual RunCheck requests in the current mode's cancellation barrier.
+func (r *ChannelMonitorRunner) beginCheck(parent context.Context) (context.Context, func(), bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.started || r.stopped || parent.Err() != nil {
+		return nil, nil, false
+	}
+	r.wg.Add(1)
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(r.parentCtx, cancel)
+	// A quota request can be shared across monitors, but never across modes.
+	ctx = context.WithValue(ctx, monitorModeScopeKey{}, r.parentCtx)
+	return ctx, func() { stop(); cancel(); r.wg.Done() }, true
 }
 
 // runScheduled 单个监控的循环：立即触发首次（满足"新建/启用即跑"），
@@ -254,9 +276,11 @@ func (r *ChannelMonitorRunner) runScheduled(ctx context.Context, task *scheduled
 	}
 }
 
-// fire 提交一次检测到 worker 池。功能开关关闭时跳过本次（不取消任务，
-// 重新启用时立即恢复）；池满或重复在飞时也跳过。
+// Only one outstanding job per monitor; pond limits simultaneous upstream calls.
 func (r *ChannelMonitorRunner) fire(ctx context.Context, task *scheduledMonitor) {
+	if ctx.Err() != nil {
+		return
+	}
 	if r.settingService != nil {
 		rt := r.settingService.GetChannelMonitorRuntime(ctx)
 		if !rt.ActiveProbesAllowed() {
@@ -268,14 +292,12 @@ func (r *ChannelMonitorRunner) fire(ctx context.Context, task *scheduledMonitor)
 			"monitor_id", task.id, "name", task.name)
 		return
 	}
-	if _, ok := r.pool.TrySubmit(func() {
-		r.runOne(task.id, task.name)
-	}); !ok {
-		// 池满：丢弃本次检测，但必须释放已占用的 inFlight 槽，否则该 monitor 会被永久卡住。
-		r.releaseInFlight(task.id)
-		slog.Warn("channel_monitor: worker pool full, skip submission",
-			"monitor_id", task.id, "name", task.name)
-	}
+	// The scheduling goroutine is itself counted until after this Add.
+	r.wg.Add(1)
+	r.pool.Submit(func() {
+		defer r.wg.Done()
+		r.runOne(ctx, task.id, task.name)
+	})
 }
 
 // tryAcquireInFlight 原子地占用 monitor 的 in-flight 槽。
@@ -299,8 +321,8 @@ func (r *ChannelMonitorRunner) releaseInFlight(id int64) {
 
 // runOne 执行单个监控的检测。普通错误只记日志；API key 解密失败会撤销任务。
 // 任务结束时（含 panic recover）必须释放 in-flight 槽。
-func (r *ChannelMonitorRunner) runOne(id int64, name string) {
-	ctx, cancel := context.WithTimeout(context.Background(), monitorRequestTimeout+monitorPingTimeout+monitorRunOneBuffer)
+func (r *ChannelMonitorRunner) runOne(parent context.Context, id int64, name string) {
+	ctx, cancel := context.WithTimeout(parent, monitorRequestTimeout+monitorPingTimeout+monitorRunOneBuffer)
 	defer cancel()
 
 	defer r.releaseInFlight(id)
@@ -312,7 +334,10 @@ func (r *ChannelMonitorRunner) runOne(id int64, name string) {
 		}
 	}()
 
-	if _, err := r.svc.RunCheck(ctx, id); err != nil {
+	if ctx.Err() != nil {
+		return
+	}
+	if _, err := r.svc.RunCheck(ctx, id); err != nil && ctx.Err() == nil {
 		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) {
 			r.Unschedule(id)
 		}

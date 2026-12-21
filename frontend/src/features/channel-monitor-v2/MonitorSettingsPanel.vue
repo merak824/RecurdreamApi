@@ -60,7 +60,7 @@
         <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div>
             <strong class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.settings.refreshTitle') }}</strong>
-            <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.settings.refreshHint') }}</p>
+            <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.settings.refreshHint', { seconds: draft.refresh_interval_seconds }) }}</p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <div class="tabs inline-flex w-auto" role="group" :aria-label="t('channelMonitorV2.settings.refreshAria')">
@@ -88,6 +88,16 @@
               {{ t('channelMonitorV2.settings.refreshSecondsUnit') }}
             </label>
           </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div>
+            <strong class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.settings.pageRefreshTitle') }}</strong>
+            <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.settings.pageRefreshHint', { seconds: draft.page_refresh_interval_seconds }) }}</p>
+          </div>
+          <label class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-dark-400">
+            <input v-model.number="draft.page_refresh_interval_seconds" class="input w-24" type="number" min="30" max="3600" step="1" :aria-label="t('channelMonitorV2.settings.pageRefreshAria')" />
+            {{ t('channelMonitorV2.settings.refreshSecondsUnit') }}
+          </label>
         </div>
       </div>
 
@@ -443,6 +453,7 @@ function normalizeConfig(value: MonitorConfig): MonitorConfig {
   const ignored = value.ignored_error_categories
   return {
     ...value,
+    page_refresh_interval_seconds: value.page_refresh_interval_seconds || 300,
     health_thresholds: { ...defaultThresholds, ...(value.health_thresholds || {}) },
     // Preserve explicit empty arrays from the server (operator cleared all).
     ignored_error_categories: [
@@ -474,6 +485,8 @@ async function save() {
     draft.value.refresh_interval_seconds = Number.isFinite(raw)
       ? Math.min(REFRESH_MAX_SECONDS, Math.max(REFRESH_MIN_SECONDS, Math.round(raw)))
       : 300
+    const pageRefreshRaw = Number(draft.value.page_refresh_interval_seconds)
+    draft.value.page_refresh_interval_seconds = Number.isFinite(pageRefreshRaw) ? Math.min(3600, Math.max(30, Math.round(pageRefreshRaw))) : 300
     const payload = normalizeConfig(draft.value)
     const value = await updateConfig(payload)
     const normalized = normalizeConfig(value)

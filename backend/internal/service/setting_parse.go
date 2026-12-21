@@ -184,12 +184,13 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyOpsMetricsIntervalSeconds:    "60",
 
 		// Channel monitor defaults (enabled, 60s)
-		SettingKeyChannelMonitorEnabled:                "true",
-		SettingKeyChannelMonitorMode:                   ChannelMonitorModeV1,
-		SettingKeyChannelMonitorDefaultIntervalSeconds: "60",
-		SettingKeyChannelMonitorHideThroughput:         "true",
-		SettingKeyChannelMonitorShowQuota:              "false",
-		SettingKeyChannelMonitorHideUserRanking:        "false",
+		SettingKeyChannelMonitorEnabled:                      "true",
+		SettingKeyChannelMonitorMode:                         ChannelMonitorModeV1,
+		SettingKeyChannelMonitorDefaultIntervalSeconds:       "60",
+		SettingKeyChannelMonitorV1PageRefreshIntervalSeconds: "60",
+		SettingKeyChannelMonitorHideThroughput:               "true",
+		SettingKeyChannelMonitorShowQuota:                    "false",
+		SettingKeyChannelMonitorHideUserRanking:              "false",
 
 		// Grok compatibility defaults: cross-client mapping stays enabled unless
 		// operators explicitly disable it.
@@ -798,6 +799,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.ChannelMonitorDefaultIntervalSeconds = parseChannelMonitorInterval(
 		settings[SettingKeyChannelMonitorDefaultIntervalSeconds],
 	)
+	result.ChannelMonitorV1PageRefreshIntervalSeconds = parseChannelMonitorInterval(settings[SettingKeyChannelMonitorV1PageRefreshIntervalSeconds])
 	// 默认隐藏吞吐（迁移 206 的隐私默认）：未配置时必须与 setting_public.go 的
 	// 公开读取路径给出同一个值，否则管理端看到“未隐藏”而用户端实际已隐藏。
 	result.ChannelMonitorHideThroughput = !isFalseSettingValue(settings[SettingKeyChannelMonitorHideThroughput])

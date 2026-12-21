@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"time"
 )
 
 // 渠道监控聚合层：把 latest + availability 拼成 admin/user 视图所需的 summary / detail。
@@ -66,13 +68,11 @@ func (s *ChannelMonitorService) ListUserView(ctx context.Context) ([]*UserMonito
 
 	ids, primaryByID, extrasByID := collectMonitorIndexes(monitors)
 	summaries := s.BatchMonitorStatusSummary(ctx, ids, primaryByID, extrasByID)
-	latestMap := s.batchLatest(ctx, ids)
 	timelineMap := s.batchTimeline(ctx, ids, primaryByID)
 
 	views := make([]*UserMonitorView, 0, len(monitors))
 	for _, m := range monitors {
-		primaryLatest := pickLatest(latestMap[m.ID], m.PrimaryModel)
-		views = append(views, buildUserViewFromSummary(m, summaries[m.ID], primaryLatest, timelineMap[m.ID]))
+		views = append(views, buildUserViewFromSummary(m, summaries[m.ID], timelineMap[m.ID]))
 	}
 	return views, nil
 }
@@ -90,16 +90,6 @@ func collectMonitorIndexes(monitors []*ChannelMonitor) ([]int64, map[int64]strin
 	return ids, primaryByID, extrasByID
 }
 
-// batchLatest 批量取 latest per model，失败仅日志（与现有 BatchMonitorStatusSummary 一致，不阻断列表渲染）。
-func (s *ChannelMonitorService) batchLatest(ctx context.Context, ids []int64) map[int64][]*ChannelMonitorLatest {
-	latestMap, err := s.repo.ListLatestForMonitorIDs(ctx, ids)
-	if err != nil {
-		slog.Warn("channel_monitor: user view batch latest failed", "error", err)
-		return map[int64][]*ChannelMonitorLatest{}
-	}
-	return latestMap
-}
-
 // batchTimeline 批量取每个 monitor 主模型最近 monitorTimelineMaxPoints 条历史。
 func (s *ChannelMonitorService) batchTimeline(
 	ctx context.Context,
@@ -112,19 +102,6 @@ func (s *ChannelMonitorService) batchTimeline(
 		return map[int64][]*ChannelMonitorHistoryEntry{}
 	}
 	return timelineMap
-}
-
-// pickLatest 从 latest 切片中挑出指定 model 对应项，未命中返回 nil。
-func pickLatest(rows []*ChannelMonitorLatest, model string) *ChannelMonitorLatest {
-	if model == "" {
-		return nil
-	}
-	for _, r := range rows {
-		if r.Model == model {
-			return r
-		}
-	}
-	return nil
 }
 
 // GetUserDetail 用户只读视图：单个监控详情（每个模型 7d/15d/30d 可用率与平均延迟）。
@@ -202,18 +179,22 @@ func buildStatusSummary(
 	summary := MonitorStatusSummary{ExtraModels: make([]ExtraModelStatus, 0, len(extras))}
 	if primary != "" {
 		if l, ok := latestByModel[primary]; ok {
+			summary.PrimaryCheckedAt = l.CheckedAt
+			summary.PrimaryPingLatencyMs = l.PingLatencyMs
 			summary.PrimaryStatus = l.Status
 			summary.PrimaryLatencyMs = l.LatencyMs
 			// 配额快照只挂主模型行（quota 模式唯一行 / quota_probe 的主行）。
 			summary.LatestQuota = l.Quota
 		}
 		if a, ok := availByModel[primary]; ok {
+			summary.HasAvailability7d = a.TotalChecks > 0
 			summary.Availability7d = a.AvailabilityPct
 		}
 	}
 	for _, model := range extras {
 		entry := ExtraModelStatus{Model: model}
 		if l, ok := latestByModel[model]; ok {
+			entry.CheckedAt = l.CheckedAt
 			entry.Status = l.Status
 			entry.LatencyMs = l.LatencyMs
 		}
@@ -222,29 +203,57 @@ func buildStatusSummary(
 	return summary
 }
 
-// buildUserViewFromSummary 用预聚合好的 MonitorStatusSummary + 主模型 latest + timeline 装填 UserMonitorView（无 IO）。
-// primaryLatest 可能为 nil（该监控尚无历史）；timelineEntries 可能为空。
+// Allow two missed schedules plus the runner's whole request budget. Use the
+// persisted primary result timestamp, not last_checked_at (which may advance on write errors).
+func (s MonitorStatusSummary) Expired(m *ChannelMonitor, now time.Time) bool {
+	return (s.PrimaryStatus != "" || !s.PrimaryCheckedAt.IsZero()) && m.resultExpired(s.PrimaryCheckedAt, now)
+}
+
+func (m *ChannelMonitor) resultExpired(checkedAt, now time.Time) bool {
+	grace := 2*time.Duration(m.IntervalSeconds+m.JitterSeconds)*time.Second + monitorRequestTimeout + monitorPingTimeout + monitorRunOneBuffer
+	return now.Sub(checkedAt) > grace
+}
+
+// Current removes expired live values without changing historical statistics.
+func (s MonitorStatusSummary) Current(m *ChannelMonitor, now time.Time) (MonitorStatusSummary, bool) {
+	stale := s.Expired(m, now)
+	if stale {
+		s.PrimaryStatus = ""
+		s.PrimaryLatencyMs = nil
+		s.PrimaryPingLatencyMs = nil
+		s.LatestQuota = nil
+	}
+	s.ExtraModels = slices.Clone(s.ExtraModels)
+	for i, extra := range s.ExtraModels {
+		if m.resultExpired(extra.CheckedAt, now) {
+			s.ExtraModels[i] = ExtraModelStatus{Model: extra.Model}
+		}
+	}
+	return s, stale
+}
+
 func buildUserViewFromSummary(
 	m *ChannelMonitor,
 	summary MonitorStatusSummary,
-	primaryLatest *ChannelMonitorLatest,
 	timelineEntries []*ChannelMonitorHistoryEntry,
 ) *UserMonitorView {
+	summary, stale := summary.Current(m, time.Now())
 	view := &UserMonitorView{
-		ID:               m.ID,
-		Name:             m.Name,
-		Provider:         m.Provider,
-		GroupName:        m.GroupName,
-		PrimaryModel:     m.PrimaryModel,
-		PrimaryStatus:    summary.PrimaryStatus,
-		PrimaryLatencyMs: summary.PrimaryLatencyMs,
-		Availability7d:   summary.Availability7d,
-		ExtraModels:      summary.ExtraModels,
-		Timeline:         buildTimelinePoints(timelineEntries),
-	}
-	if primaryLatest != nil {
-		view.PrimaryPingLatencyMs = primaryLatest.PingLatencyMs
-		view.LatestQuota = primaryLatest.Quota
+		GroupID:              m.GroupID,
+		Stale:                stale,
+		PrimaryPingLatencyMs: summary.PrimaryPingLatencyMs,
+		LatestQuota:          summary.LatestQuota,
+		HasAvailability7d:    summary.HasAvailability7d,
+		ID:                   m.ID,
+		Name:                 m.Name,
+		Provider:             m.Provider,
+		GroupName:            m.GroupName,
+		PrimaryModel:         m.PrimaryModel,
+		PrimaryStatus:        summary.PrimaryStatus,
+		PrimaryLatencyMs:     summary.PrimaryLatencyMs,
+		Availability7d:       summary.Availability7d,
+		ExtraModels:          summary.ExtraModels,
+		Timeline:             buildTimelinePoints(timelineEntries),
 	}
 	return view
 }
@@ -272,22 +281,23 @@ func mergeModelDetails(
 ) []ModelDetail {
 	all := append([]string{m.PrimaryModel}, m.ExtraModels...)
 	latestByModel := indexLatestByModel(latest)
+	now := time.Now()
 	out := make([]ModelDetail, 0, len(all))
 	for _, model := range all {
 		d := ModelDetail{Model: model}
-		if l, ok := latestByModel[model]; ok {
+		if l, ok := latestByModel[model]; ok && !m.resultExpired(l.CheckedAt, now) {
 			d.LatestStatus = l.Status
 			d.LatestLatencyMs = l.LatencyMs
 		}
-		if a, ok := availMap[monitorAvailability7Days][model]; ok {
-			d.Availability7d = a.AvailabilityPct
+		if a, ok := availMap[monitorAvailability7Days][model]; ok && a.TotalChecks > 0 {
+			d.Availability7d = &a.AvailabilityPct
 			d.AvgLatency7dMs = a.AvgLatencyMs
 		}
-		if a, ok := availMap[monitorAvailability15Days][model]; ok {
-			d.Availability15d = a.AvailabilityPct
+		if a, ok := availMap[monitorAvailability15Days][model]; ok && a.TotalChecks > 0 {
+			d.Availability15d = &a.AvailabilityPct
 		}
-		if a, ok := availMap[monitorAvailability30Days][model]; ok {
-			d.Availability30d = a.AvailabilityPct
+		if a, ok := availMap[monitorAvailability30Days][model]; ok && a.TotalChecks > 0 {
+			d.Availability30d = &a.AvailabilityPct
 		}
 		out = append(out, d)
 	}

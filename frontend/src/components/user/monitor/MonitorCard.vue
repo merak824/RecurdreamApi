@@ -39,7 +39,7 @@
         class="px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0"
         :class="statusBadgeClass(item.primary_status)"
       >
-        {{ statusLabel(item.primary_status) }}
+        {{ item.stale ? t('channelMonitorV2.cards.expired') : statusLabel(item.primary_status) }}
       </span>
     </div>
 
@@ -131,7 +131,7 @@ const providerTintClass = computed(() =>
 )
 
 const quotaVisible = computed(
-  () => isChannelMonitorQuotaVisible() && !!props.item.latest_quota
+  () => !props.item.stale && isChannelMonitorQuotaVisible() && !!props.item.latest_quota
 )
 
 const availabilityLabel = computed(() => {

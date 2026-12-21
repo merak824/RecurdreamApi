@@ -11,6 +11,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/channelmonitor"
 	"github.com/Wei-Shaw/sub2api/ent/channelmonitorhistory"
+	"github.com/Wei-Shaw/sub2api/ent/group"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
@@ -37,8 +38,25 @@ func NewChannelMonitorRepository(client *dbent.Client, db *sql.DB) service.Chann
 
 // ---------- CRUD ----------
 
+func validateMonitorGroup(ctx context.Context, client *dbent.Client, m *service.ChannelMonitor) error {
+	if m.GroupID == nil {
+		return nil
+	}
+	exists, err := client.Group.Query().Where(group.IDEQ(*m.GroupID), group.DeletedAtIsNil(), group.PlatformIn(m.Provider, service.PlatformComposite)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return service.ErrGroupNotFound
+	}
+	return nil
+}
+
 func (r *channelMonitorRepository) Create(ctx context.Context, m *service.ChannelMonitor) error {
 	client := clientFromContext(ctx, r.client)
+	if err := validateMonitorGroup(ctx, client, m); err != nil {
+		return err
+	}
 	builder := client.ChannelMonitor.Create().
 		SetName(m.Name).
 		SetProvider(channelmonitor.Provider(m.Provider)).
@@ -47,6 +65,7 @@ func (r *channelMonitorRepository) Create(ctx context.Context, m *service.Channe
 		SetAPIKeyEncrypted(m.APIKey). // 调用方传入的已是密文
 		SetPrimaryModel(m.PrimaryModel).
 		SetExtraModels(emptySliceIfNil(m.ExtraModels)).
+		SetNillableGroupID(m.GroupID).
 		SetGroupName(m.GroupName).
 		SetEnabled(m.Enabled).
 		SetIntervalSeconds(m.IntervalSeconds).
@@ -111,6 +130,9 @@ func (r *channelMonitorRepository) GetByID(ctx context.Context, id int64) (*serv
 
 func (r *channelMonitorRepository) Update(ctx context.Context, m *service.ChannelMonitor) error {
 	client := clientFromContext(ctx, r.client)
+	if err := validateMonitorGroup(ctx, client, m); err != nil {
+		return err
+	}
 	updater := client.ChannelMonitor.UpdateOneID(m.ID).
 		SetName(m.Name).
 		SetProvider(channelmonitor.Provider(m.Provider)).
@@ -126,6 +148,11 @@ func (r *channelMonitorRepository) Update(ctx context.Context, m *service.Channe
 		SetExtraHeaders(channelMonitorHeadersForPersistence(m)).
 		SetBodyOverrideMode(defaultBodyModeRepo(m.BodyOverrideMode)).
 		SetCheckMode(defaultCheckModeRepo(m.CheckMode))
+	if m.GroupID != nil {
+		updater = updater.SetGroupID(*m.GroupID)
+	} else {
+		updater = updater.ClearGroupID()
+	}
 	if m.TemplateID != nil {
 		updater = updater.SetTemplateID(*m.TemplateID)
 	} else {
@@ -275,7 +302,7 @@ func (r *channelMonitorRepository) ListHistory(ctx context.Context, monitorID in
 		q = q.Where(channelmonitorhistory.ModelEQ(model))
 	}
 	rows, err := q.
-		Order(dbent.Desc(channelmonitorhistory.FieldCheckedAt)).
+		Order(dbent.Desc(channelmonitorhistory.FieldCheckedAt, channelmonitorhistory.FieldID)).
 		Limit(limit).
 		All(ctx)
 	if err != nil {
@@ -308,7 +335,7 @@ func (r *channelMonitorRepository) ListLatestPerModel(ctx context.Context, monit
 		    model, status, latency_ms, ping_latency_ms, checked_at
 		FROM channel_monitor_histories
 		WHERE monitor_id = $1
-		ORDER BY model, checked_at DESC
+		ORDER BY model, checked_at DESC, id DESC
 	`
 	rows, err := r.db.QueryContext(ctx, q, monitorID)
 	if err != nil {
@@ -429,7 +456,7 @@ func (r *channelMonitorRepository) ListLatestForMonitorIDs(ctx context.Context, 
 		    monitor_id, model, status, latency_ms, ping_latency_ms, checked_at, quota
 		FROM channel_monitor_histories
 		WHERE monitor_id = ANY($1)
-		ORDER BY monitor_id, model, checked_at DESC
+		ORDER BY monitor_id, model, checked_at DESC, id DESC
 	`
 	rows, err := r.db.QueryContext(ctx, q, pq.Array(ids))
 	if err != nil {
@@ -487,7 +514,7 @@ func (r *channelMonitorRepository) ListRecentHistoryForMonitors(
 		           h.latency_ms,
 		           h.ping_latency_ms,
 		           h.checked_at,
-		           ROW_NUMBER() OVER (PARTITION BY h.monitor_id ORDER BY h.checked_at DESC) AS rn
+		           ROW_NUMBER() OVER (PARTITION BY h.monitor_id ORDER BY h.checked_at DESC, h.id DESC) AS rn
 		    FROM channel_monitor_histories h
 		    JOIN targets t
 		      ON t.monitor_id = h.monitor_id AND t.model = h.model
@@ -495,7 +522,7 @@ func (r *channelMonitorRepository) ListRecentHistoryForMonitors(
 		SELECT monitor_id, status, latency_ms, ping_latency_ms, checked_at
 		FROM ranked
 		WHERE rn <= $3
-		ORDER BY monitor_id, checked_at DESC
+		ORDER BY monitor_id, rn
 	`
 	rows, err := r.db.QueryContext(ctx, q, pq.Array(pairIDs), pq.Array(pairModels), perMonitorLimit)
 	if err != nil {
@@ -778,6 +805,7 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 		APIKey:               row.APIKeyEncrypted, // 仍为密文，service 层负责解密
 		PrimaryModel:         row.PrimaryModel,
 		ExtraModels:          extras,
+		GroupID:              row.GroupID,
 		GroupName:            row.GroupName,
 		Enabled:              row.Enabled,
 		IntervalSeconds:      row.IntervalSeconds,

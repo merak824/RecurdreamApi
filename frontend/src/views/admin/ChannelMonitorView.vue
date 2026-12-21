@@ -20,15 +20,26 @@
         <div class="mt-4 flex flex-wrap items-center gap-3">
           <span class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ t('channelMonitorV2.admin.modeLabel') }}</span>
           <div class="inline-flex rounded-xl bg-gray-100 p-1 dark:bg-dark-700" role="group" :aria-label="t('channelMonitorV2.admin.modeLabel')">
-            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || isV1Mode" @click="setMonitorMode('v1')">
+            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || savingRefresh || isV1Mode" @click="setMonitorMode('v1')">
               {{ t('channelMonitorV2.admin.modeV1') }}
             </button>
-            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="!isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || !isV1Mode" @click="setMonitorMode('v2')">
+            <button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold transition" :class="!isV1Mode ? 'bg-white text-blue-700 shadow dark:bg-dark-600 dark:text-blue-300' : 'text-gray-600 dark:text-gray-300'" :disabled="savingMode || savingRefresh || !isV1Mode" @click="setMonitorMode('v2')">
               {{ t('channelMonitorV2.admin.modeV2') }}
             </button>
           </div>
           <span class="text-xs text-gray-500 dark:text-gray-400">{{ savingMode ? t('channelMonitorV2.admin.savingMode') : t('channelMonitorV2.admin.modeHint') }}</span>
         </div>
+        <form v-if="isV1Mode" class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4 dark:border-dark-700" @submit.prevent="savePageRefresh">
+          <div>
+            <label for="monitor-page-refresh" class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('channelMonitorV2.settings.pageRefreshTitle') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('channelMonitorV2.settings.v1PageRefreshHint', { seconds: pageRefresh }) }}</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-gray-500">
+            <input id="monitor-page-refresh" v-model.number="pageRefresh" class="input w-24" type="number" min="15" max="3600" required :disabled="savingMode || savingRefresh" />
+            {{ t('channelMonitorV2.settings.refreshSecondsUnit') }}
+            <button type="submit" class="btn btn-primary btn-sm" :disabled="savingMode || savingRefresh || pageRefresh === savedRefresh">{{ t('common.save') }}</button>
+          </div>
+        </form>
       </header>
 
       <MonitorSettingsPanel v-if="!isV1Mode" />
@@ -189,6 +200,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const isV1Mode = computed(() => isChannelMonitorV1Mode())
 const savingMode = ref(false)
+const savingRefresh = ref(false)
 const {
   providerLabel,
   providerBadgeClass,
@@ -232,6 +244,24 @@ const deleteConfirmMessage = computed(() => {
   const name = deleting.value?.name || ''
   return t('admin.channelMonitor.deleteConfirm', { name })
 })
+
+const savedRefresh = computed(() => appStore.cachedPublicSettings?.channel_monitor_v1_page_refresh_interval_seconds || 60)
+const pageRefresh = ref(savedRefresh.value)
+watch(savedRefresh, value => { pageRefresh.value = value })
+
+async function savePageRefresh() {
+  if (savingMode.value || savingRefresh.value) return
+  savingRefresh.value = true
+  try {
+    await adminAPI.settings.updateSettings({ channel_monitor_v1_page_refresh_interval_seconds: pageRefresh.value })
+    await appStore.fetchPublicSettings(true)
+    appStore.showSuccess(t('common.saved'))
+  } catch (err) {
+    appStore.showError(extractApiErrorMessage(err, t('common.error')))
+  } finally {
+    savingRefresh.value = false
+  }
+}
 
 async function setMonitorMode(mode: 'v1' | 'v2') {
   if (savingMode.value || (mode === 'v1') === isV1Mode.value) return

@@ -71,6 +71,10 @@ func (ChannelMonitor) Fields() []ent.Field {
 		field.JSON("extra_models", []string{}).
 			Default([]string{}).
 			Comment("Additional model names to test alongside primary_model"),
+		// Optional billing group. The display label is not an identity.
+		field.Int64("group_id").
+			Optional().
+			Nillable(),
 		field.String("group_name").
 			Optional().
 			Default("").

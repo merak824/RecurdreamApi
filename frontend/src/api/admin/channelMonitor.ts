@@ -61,6 +61,9 @@ export interface MonitorQuotaSnapshot {
 }
 
 export interface ChannelMonitor {
+  group_id?: number | null
+  stale?: boolean
+  has_availability_7d?: boolean
   id: number
   name: string
   provider: Provider
@@ -128,6 +131,7 @@ export interface ListResponse {
 }
 
 export interface CreateParams {
+  group_id?: number | null
   name: string
   provider: Provider
   api_mode?: APIMode

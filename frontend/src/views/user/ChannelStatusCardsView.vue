@@ -1,104 +1,113 @@
 <template>
-  <AppLayout>
-    <div class="console" :class="{ 'monitor-pending': loading && range !== displayedRange }" :aria-busy="loading">
-      <section class="overview monitor-enter">
-        <header class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
-            <span class="signal" aria-hidden="true">
-              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M2 17h7l4-12 6 22 4-13 2 3h5" /></svg>
-            </span>
-            <div>
-              <h1 class="text-xl font-bold">{{ t('nav.channelStatus') }}</h1>
-              <p class="updated"><i :class="failed ? 'critical' : loading || !result ? 'unknown' : 'healthy'" />{{ updateText }}</p>
-            </div>
-          </div>
-          <div class="flex items-center gap-2">
-            <MonitorViewSwitch v-if="!isV1Mode" :range="range" />
-            <button class="refresh" type="button" :disabled="loading" :aria-label="t('common.refresh')" :title="t('common.refresh')" @click="reload">
-              <Icon name="refresh" size="sm" :class="{ 'motion-safe:animate-spin': loading }" />
-            </button>
-          </div>
-        </header>
-        <div v-if="!isV1Mode" :key="result?.range" class="summary monitor-data">
-          <dl class="monitor-sequence">
-            <div><dt>{{ t('channelMonitorV2.cards.availability') }}</dt><dd :class="overall?.availabilityState">{{ overall?.availability ?? '—' }}</dd></div>
-            <div><dt>{{ t('channelMonitorV2.cards.cache') }}</dt><dd>{{ overall?.cache ?? '—' }}</dd></div>
-            <div><dt>{{ t('channelMonitorV2.metrics.ttftAvg') }}</dt><dd :class="overall?.latencyState">{{ overall?.latency ?? '—' }}</dd></div>
-          </dl>
-          <figure v-if="points.length" class="trend">
-            <figcaption>{{ t('channelMonitorV2.matrix.title') }} · {{ displayedRange }}</figcaption>
-            <svg viewBox="0 0 360 54" preserveAspectRatio="none" aria-hidden="true">
-              <path :d="line" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
-              <circle v-for="p in points" :key="p.x" :cx="p.x" :cy="p.y" r="2.4" fill="currentColor" />
-            </svg>
-          </figure>
-        </div>
-        <footer v-if="!isV1Mode">
-          <div class="ranges" :style="{ '--selected': ranges.indexOf(range) }" role="group" :aria-label="t('channelMonitorV2.timeRange')">
-            <button v-for="item in ranges" :key="item" :aria-pressed="range === item" type="button" @click="router.replace({ query: { range: item } })">{{ item }}</button>
-          </div>
-          <div class="rule">{{ t('channelMonitorV2.cards.rule') }} · {{ t('channelMonitorV2.cards.thresholds') }}
-            <span v-if="limits"> · {{ t('channelMonitorV2.cards.latency', { warning: formatMonitorMs(limits.warning_ttft_ms), critical: formatMonitorMs(limits.critical_ttft_ms) }) }}</span>
-          </div>
-          <span class="timer">{{ loading ? t('channelMonitorV2.updating') : t('channelMonitorV2.cards.countdown', { seconds }) }}</span>
-        </footer>
-      </section>
-      <p v-if="failed" role="alert" class="mt-4 text-sm critical">{{ t(result ? 'channelMonitorV2.cards.stale' : 'channelMonitorV2.loadFailed') }}</p>
-      <p v-if="!isV1Mode && coverage?.bootstrap?.active" role="status" class="mt-4 text-sm">{{ t('channelMonitorV2.bootstrap.title') }} · {{ t('channelMonitorV2.bootstrap.progress', { percent: Math.round(coverage.bootstrap.progress_percent) }) }}</p>
-      <p v-else-if="!isV1Mode && coverage && !coverage.coverage_complete" class="mt-4 text-sm">{{ t('channelMonitorV2.partialCoverage') }}</p>
-      <div v-if="loading && (isV1Mode ? !v1Loaded : !result)" class="channels mt-6">
-        <div v-for="i in 4" :key="i" class="h-60 rounded-2xl bg-slate-200 motion-safe:animate-pulse dark:bg-slate-800" />
+  <div class="console" :class="{ 'monitor-pending': loading && range !== displayedRange }" :aria-busy="loading">
+    <header class="toolbar">
+      <div>
+        <h1>{{ t('nav.channelStatus') }}</h1>
+        <p class="updated">{{ updateText }}<span v-if="!loading && seconds"> · {{ t('channelMonitorV2.cards.countdown', { seconds }) }}</span></p>
       </div>
-      <EmptyState v-else-if="isV1Mode && v1Loaded && !v1Items.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
-      <EmptyState v-else-if="!isV1Mode && result && !platforms.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
-      <section v-else-if="isV1Mode && v1Loaded" class="platform" data-platform="probe">
-        <h2><span>{{ t('channelMonitorV2.admin.modeV1') }}</span><span>{{ v1Items.length }}</span></h2>
+      <div class="actions">
+        <MonitorViewSwitch v-if="!isV1Mode" :range="range" />
+        <button class="refresh" type="button" :disabled="loading" :aria-label="t('common.refresh')" :title="t('common.refresh')" @click="reload">
+          <Icon name="refresh" size="sm" :class="{ 'motion-safe:animate-spin': loading }" />
+          <span>{{ t('common.refresh') }}</span>
+        </button>
+      </div>
+    </header>
+    <p v-if="failed" role="alert" class="critical mb-4 text-sm">{{ t(hasResult ? 'channelMonitorV2.cards.stale' : 'channelMonitorV2.loadFailed') }}</p>
+    <section v-if="health.total" class="overview" :class="health.state">
+      <div class="health">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <path v-if="health.state === 'healthy'" d="m7.5 12 3 3 6-6" />
+          <path v-else-if="health.state === 'unknown'" d="M12 6v6l4 2" />
+          <path v-else d="M12 7v6m0 4v-.5" />
+        </svg>
+        <strong>{{ t(`channelMonitorV2.cards.${health.title}`) }}</strong>
+      </div>
+      <div class="counts">
+        <span>{{ t('channelMonitorV2.cards.total', { count: health.total }) }}</span>
+        <template v-for="(count, state) in health.counts" :key="state">
+          <span v-if="count"><i :class="state" />{{ t(`channelMonitorV2.cards.status.${state}`) }} <b>{{ count }}</b></span>
+        </template>
+      </div>
+    </section>
+    <section v-if="!isV1Mode" class="analytics">
+      <div class="controls">
+        <div class="ranges" role="group" :aria-label="t('channelMonitorV2.timeRange')">
+          <button v-for="item in ranges" :key="item" :aria-pressed="range === item" type="button" @click="router.replace({ query: { range: item } })">{{ item }}</button>
+        </div>
+        <details>
+          <summary>{{ t('channelMonitorV2.cards.rules') }}</summary>
+          {{ t('channelMonitorV2.cards.rule') }}
+          <span v-if="limits"> · {{ t('channelMonitorV2.cards.thresholds', { count: limits.minimum_sample }) }}</span>
+        </details>
+      </div>
+      <div v-if="hasResult" :key="result?.range" class="summary monitor-data">
+        <dl>
+          <div><dt>{{ t('channelMonitorV2.metrics.successRate') }}</dt><dd :class="overall?.availabilityState">{{ overall?.availability ?? '—' }}</dd></div>
+          <div><dt>{{ t('channelMonitorV2.cards.cache') }}</dt><dd>{{ overall?.cache ?? '—' }}</dd></div>
+          <div><dt>{{ t('channelMonitorV2.metrics.ttftP50') }}</dt><dd :class="overall?.latencyState">{{ overall?.latency ?? '—' }}</dd></div>
+        </dl>
+        <figure v-if="points.length" class="trend">
+          <figcaption>{{ t('channelMonitorV2.cards.availabilityTrend') }} · {{ displayedRange }}</figcaption>
+          <svg viewBox="0 0 360 54" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="line" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
+            <circle v-for="p in points" :key="p.x" :cx="p.x" :cy="p.y" r="2.4" fill="currentColor" />
+          </svg>
+        </figure>
+      </div>
+      <p v-if="coverage?.bootstrap?.active" role="status">{{ t('channelMonitorV2.bootstrap.title') }} · {{ t('channelMonitorV2.bootstrap.progress', { percent: Math.round(coverage.bootstrap.progress_percent) }) }}</p>
+      <p v-else-if="coverage && !coverage.coverage_complete">{{ t('channelMonitorV2.partialCoverage') }}</p>
+    </section>
+    <div v-if="loading && !hasResult" class="space-y-5 motion-safe:animate-pulse">
+      <div class="h-20 rounded-2xl bg-gray-200 dark:bg-dark-700" />
+      <div class="h-72 rounded-2xl bg-gray-100 dark:bg-dark-800" />
+    </div>
+    <EmptyState v-else-if="hasResult && !platforms.length" :title="t('channelMonitorV2.empty.title')" :description="t('channelMonitorV2.empty.description')" />
+    <template v-else-if="hasResult">
+      <section v-for="[platform, rows] in platforms" :key="platform" :data-platform="platform" class="platform">
+        <h2 v-if="platforms.length > 1"><ProviderIcon :provider="platform" :size="18" />{{ providerLabel(platform) }}<span>{{ rows.length }}</span></h2>
         <div class="channels monitor-data monitor-sequence">
-          <ChannelProbeCard v-for="item in v1Items" :key="item.id" :item="item" />
+          <template v-for="row in rows" :key="'provider' in row ? row.id : `${platform}-${row.group_id}-${displayedRange}`">
+            <ChannelProbeCard v-if="'provider' in row" :item="row"
+              :group-name="row.group_id ? groupNames.get(row.group_id) : undefined"
+              :rate="row.group_id ? rates.get(row.group_id) : undefined" />
+            <ChannelPulseCard
+              v-else-if="limits" :row="row" :range="displayedRange"
+              :rate="row.group_id ? rates.get(row.group_id) : undefined" :starts="starts" :times="times"
+              :bucket-seconds="coverage?.bucket_seconds ?? 300" :data-through="coverage?.data_through" :stale="coverage?.stale"
+            />
+          </template>
         </div>
       </section>
-      <template v-else-if="!isV1Mode && result && limits">
-        <section v-for="[platform, rows] in platforms" :key="platform" :data-platform="platform" class="platform">
-          <h2><ProviderIcon :provider="platform" :size="22" />{{ providerLabel(platform) }}<span>{{ rows.length }}</span></h2>
-          <div class="channels monitor-data monitor-sequence">
-            <ChannelPulseCard
-              v-for="row in rows" :key="`${platform}-${row.group_id}-${displayedRange}`" :row="row" :range="displayedRange"
-              :rate="row.group_id ? rates.get(row.group_id) : undefined" :thresholds="limits" :starts="starts" :times="times"
-              :bucket-seconds="coverage?.bucket_seconds ?? 300" :data-through="coverage?.data_through"
-            />
-          </div>
-        </section>
-      </template>
-    </div>
-  </AppLayout>
+    </template>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
-import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ProviderIcon from '@/components/user/monitor/ProviderIcon.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import { list as listChannelMonitorViews, type UserMonitorView } from '@/api/channelMonitor'
-import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
-import { getMatrix, getSnapshot, type MonitorMatrixResponse, type MonitorMatrixRow, type MonitorRange, type MonitorSnapshot } from '@/api/channelMonitorV2'
+import { getChannelMonitorRefreshIntervalSeconds, isChannelMonitorV1Mode } from '@/utils/featureFlags'
+import { getMatrix, getSnapshot, type HealthState, type MonitorMatrixResponse, type MonitorMatrixRow, type MonitorRange, type MonitorSnapshot } from '@/api/channelMonitorV2'
 import { userGroupsAPI } from '@/api/groups'
 import { useAuthStore } from '@/stores/auth'
 import ChannelPulseCard from '@/features/channel-monitor-v2/ChannelPulseCard.vue'
 import ChannelProbeCard from '@/features/channel-monitor-v2/ChannelProbeCard.vue'
 import MonitorViewSwitch from '@/features/channel-monitor-v2/MonitorViewSwitch.vue'
-import { alignedMetrics, cardMetrics } from '@/features/channel-monitor-v2/cardMetrics'
+import { alignedBuckets, cardMetrics, probeState } from '@/features/channel-monitor-v2/cardMetrics'
 import { monitorBucketStarts } from '@/features/channel-monitor-v2/monitorBuckets'
-import { formatMonitorMs } from '@/features/channel-monitor-v2/monitorFormat'
 
 const { t, locale } = useI18n()
 const isV1Mode = computed(() => isChannelMonitorV1Mode())
 const v1Items = shallowRef<UserMonitorView[]>([])
 const v1Loaded = ref(false)
-const { providerLabel, formatRelativeTime } = useChannelMonitorFormat()
+const { providerLabel } = useChannelMonitorFormat()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -108,6 +117,7 @@ const range = computed(() => ranges.find(r => r === route.query.range) ?? '90m')
 const result = shallowRef<{ range: MonitorRange; snapshot: MonitorSnapshot; matrix: MonitorMatrixResponse }>()
 const displayedRange = computed(() => result.value?.range ?? range.value)
 const rates = shallowRef(new Map<number, number>())
+const groupNames = shallowRef(new Map<number, string>())
 const loading = ref(false)
 const failed = ref(false)
 const seconds = ref(0)
@@ -131,34 +141,50 @@ const times = computed(() => {
 })
 const updateText = computed(() => {
   if (loading.value) return t('channelMonitorV2.updating')
+  if (failed.value && !hasResult.value) return t('channelMonitorV2.loadFailed')
   if (isV1Mode.value) {
-    const checkedAt = v1Items.value[0]?.timeline[0]?.checked_at
-    return checkedAt ? t('channelMonitorV2.updatedTo', { time: formatRelativeTime(checkedAt) }) : t(v1Loaded.value ? 'channelMonitorV2.empty.title' : 'channelMonitorV2.loadFailed')
+    const latest = v1Items.value.reduce((max, item) => Math.max(max, Date.parse(item.timeline[0]?.checked_at) || 0), 0)
+    return latest ? t('channelMonitorV2.cards.lastCheck', { time: dateFormat.value.format(latest) }) : t('channelMonitorV2.cards.noProbeHistory')
   }
   const through = coverage.value?.data_through
-  if (!through || through.startsWith('0001')) return t(failed.value ? 'channelMonitorV2.loadFailed' : 'channelMonitorV2.empty.title')
+  if (coverage.value?.stale) return t('channelMonitorV2.cards.expired')
+  if (!through || through.startsWith('0001')) return t('channelMonitorV2.empty.title')
   return t('channelMonitorV2.updatedTo', { time: dateFormat.value.format(Date.parse(through)) })
 })
+const hasResult = computed(() => isV1Mode.value ? v1Loaded.value : !!result.value)
+const items = computed(() => isV1Mode.value ? v1Items.value : result.value?.matrix.items ?? [])
+const health = computed(() => {
+  const counts: Record<HealthState, number> = { healthy: 0, warning: 0, critical: 0, unknown: 0 }
+  for (const row of items.value) {
+    const state = 'provider' in row ? probeState(row.stale ? '' : row.primary_status)
+      : !coverage.value?.stale && row.buckets.length ? cardMetrics(row.metrics, row.health).status : 'unknown'
+    counts[state]++
+  }
+  const state = counts.critical ? 'critical' : counts.warning ? 'warning' : counts.unknown ? 'unknown' : 'healthy'
+  const title = state === 'healthy' ? 'allGood' : state === 'unknown' ? 'pending' : 'attention'
+  return { counts, total: items.value.length, state, title }
+})
 const platforms = computed(() => {
-  const groups = new Map<string, MonitorMatrixRow[]>()
-  for (const row of result.value?.matrix.items ?? []) {
-    const rows = groups.get(row.platform) ?? []
+  const groups = new Map<string, (MonitorMatrixRow | UserMonitorView)[]>()
+  for (const row of items.value) {
+    const platform = 'provider' in row ? row.provider : row.platform
+    const rows = groups.get(platform) ?? []
     rows.push(row)
-    groups.set(row.platform, rows)
+    groups.set(platform, rows)
   }
   return [...groups.entries()]
 })
 const overall = computed(() => {
   const snapshot = result.value?.snapshot
-  return snapshot?.trend.length && limits.value ? cardMetrics(snapshot.metrics, limits.value) : null
+  return snapshot?.trend.length && !snapshot.coverage.stale ? cardMetrics(snapshot.metrics, snapshot.health) : null
 })
-// Keep gaps in the availability trace when a time interval has no traffic.
+// Keep gaps in the success-rate trace when a time interval has no traffic.
 const points = computed(() => {
   const snapshot = result.value?.snapshot
   if (!snapshot) return []
   const axis = monitorBucketStarts(snapshot.coverage)
-  return alignedMetrics(axis, snapshot.trend).flatMap((m, i) => m ? [{
-    i, x: 4 + 352 * i / Math.max(1, axis.length - 1), y: 5 + 44 * m.error_rate,
+  return alignedBuckets(axis, snapshot.trend).flatMap((b, i) => b?.metrics.success_rate != null ? [{
+    i, x: 4 + 352 * i / Math.max(1, axis.length - 1), y: 5 + 44 * (1 - b.metrics.success_rate),
   }] : [])
 })
 const line = computed(() => points.value.map(({ i, x, y }, j, all) =>
@@ -167,19 +193,33 @@ const line = computed(() => points.value.map(({ i, x, y }, j, all) =>
 let pending: AbortController | undefined
 let timer: number
 let nextRefresh = 0
-async function loadRates() {
+async function loadRates(signal: AbortSignal) {
   try {
     const [groups, custom] = await Promise.all([userGroupsAPI.getAvailable(), userGroupsAPI.getUserGroupRates()])
-    rates.value = new Map(groups.map(g => [g.id, custom[g.id] ?? g.rate_multiplier]))
+    const next = new Map<number, number>()
+    const names = new Map<number, string>()
+    for (const group of groups) {
+      names.set(group.id, group.name)
+      const rate = (custom[group.id] ?? group.rate_multiplier) * (group.current_peak_factor ?? 1)
+      if (Number.isFinite(rate)) next.set(group.id, Number(rate.toFixed(8)))
+    }
+    if (!signal.aborted) {
+      rates.value = next
+      groupNames.value = names
+    }
   } catch {
-    // Never present a default price as the user's rate when overrides are unavailable.
-    rates.value = new Map()
+    // Never present a default rate or mismatched group label when lookups fail.
+    if (!signal.aborted) {
+      rates.value = new Map()
+      groupNames.value = new Map()
+    }
   }
 }
 async function reload() {
   pending?.abort()
   const controller = new AbortController()
   pending = controller
+  void loadRates(controller.signal)
   const filter = { range: range.value, platforms: [], groupIds: [], models: [] }
   loading.value = true
   failed.value = false
@@ -200,7 +240,8 @@ async function reload() {
   } finally {
     if (!controller.signal.aborted) {
       loading.value = false
-      seconds.value = coverage.value?.bootstrap?.active ? 10 : (result.value?.snapshot.config.refresh_interval_seconds || 300)
+      seconds.value = isV1Mode.value ? getChannelMonitorRefreshIntervalSeconds()
+        : (result.value?.snapshot.config.page_refresh_interval_seconds || 300)
       nextRefresh = Date.now() + seconds.value * 1000
     }
   }
@@ -212,7 +253,6 @@ function tick() {
 }
 watch([range, isV1Mode], reload, { immediate: true })
 onMounted(() => {
-  void loadRates()
   timer = window.setInterval(tick, 1000)
   document.addEventListener('visibilitychange', tick)
 })
@@ -226,79 +266,78 @@ onBeforeUnmount(() => {
 <style scoped src="@/features/channel-monitor-v2/monitorMotion.css"></style>
 <style scoped>
 .console {
-  --panel: #fff; --ink: #132239; --muted: #50647c; --line: #dce5ef; --inset: #f3f7fb;
-  --accent: #087b87; --wash: #06b6d411; --ok: #04785b; --warn: #a35704; --bad: #c6284a;
+  --panel: #fff; --ink: #172338; --muted: #57677e; --line: #dfe6ed; --inset: #f5f8fb;
+  --accent: #087e79; --ok: #087755; --warn: #a25705; --bad: #bd324b;
   color: var(--ink); font-variant-numeric: tabular-nums; container-type: inline-size;
+  max-width: 1480px; margin: 0 auto; padding-bottom: 32px;
 }
 .dark .console {
-  --panel: #111e32; --ink: #ecf5ff; --muted: #a0b2c9; --line: #273b54; --inset: #0b1628;
-  --accent: #54dfef; --wash: #22d3ee11; --ok: #35e3b0; --warn: #ffbf54; --bad: #ff778a;
+  --panel: #151f2f; --ink: #eef4ff; --muted: #a5b5cb; --line: #2c3b50; --inset: #1b293b;
+  --accent: #62d9ce; --ok: #51dca8; --warn: #ffbf62; --bad: #ff8195;
 }
 .console :deep(.healthy) { color: var(--ok); }
 .console :deep(.warning) { color: var(--warn); }
 .console :deep(.critical) { color: var(--bad); }
 .console :deep(.unknown) { color: var(--muted); }
-.overview {
-  border: 1px solid var(--line); border-radius: 22px; overflow: hidden;
-  background: radial-gradient(ellipse at 90% 15%, var(--wash), transparent 70%),
-    linear-gradient(110deg, var(--panel) 40%, transparent 90%),
-    linear-gradient(var(--wash) 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(90deg,var(--wash) 1px, transparent 1px) 0 0 / 28px 28px, var(--panel);
-  box-shadow: 0 6px 26px rgb(15 23 42 / 5%);
+.toolbar, .actions, .refresh, .overview, .health, .counts, .counts span, .controls, .summary, h2 {
+  display: flex; align-items: center; gap: 10px;
 }
-.overview header { padding: 20px 24px 0; }
-.signal, .refresh, .platform :deep(.provider-mark) { display: grid; place-items: center; width: 42px; height: 42px; flex-shrink: 0; border-radius: 13px; }
-.signal { background: var(--wash); color: var(--accent); border: 1px solid color-mix(in srgb,var(--accent) 35%,transparent); }
-.signal svg { width: 26px; filter: drop-shadow(0 0 5px var(--accent)); }
-.refresh { background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.toolbar, .overview, .controls { justify-content: space-between; flex-wrap: wrap; }
+.toolbar { margin-bottom: 22px; gap: 14px; }
+h1 { font-size: 25px; line-height: 1.3; font-weight: 700; letter-spacing: -.03em; }
+.updated { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.refresh { padding: 0 15px; height: 42px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; font-size: 14px; font-weight: 500; }
 .refresh:hover { color: var(--accent); border-color: currentColor; }
-.updated, footer, dt, figcaption { font-size: 12px; color: var(--muted); }
-.updated { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
-.updated i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
-.summary { display: flex; align-items: center; gap: 6%; padding: 20px 24px; }
-dl { display: flex; flex: 1; justify-content: space-between; gap: 8px; max-width: 660px; }
-dd { @apply font-mono font-semibold tracking-tight; font-size: clamp(22px, 3.2cqw, 34px); }
-.trend { margin-left: auto; width: 36%; max-width: 520px; }
-.trend svg { width: 100%; height: 46px; color: var(--accent); filter: drop-shadow(0 2px 5px color-mix(in srgb,currentColor 40%, transparent)); }
-.trend figcaption { margin-bottom: 5px; }
-footer { display: flex; gap: 10px 20px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 10px 24px; background: var(--panel); }
-.ranges { --size: 46px; position: relative; display: flex; gap: 4px; }
-.ranges::before {
-  content: ''; position: absolute; inset: 0 auto 0 0; width: var(--size); border-radius: 9px;
-  background: color-mix(in srgb, var(--accent) 13%, transparent); pointer-events: none;
-  transform: translateX(calc(var(--selected) * (100% + 4px)));
+.refresh:disabled { opacity: .7; }
+.overview, .analytics { margin-bottom: 20px; border-radius: 16px; padding: 20px 24px; }
+.overview {
+  background: linear-gradient(105deg, color-mix(in srgb, currentColor 10%, var(--panel)), color-mix(in srgb, currentColor 3%, var(--panel)));
+  border: 1px solid color-mix(in srgb, currentColor 23%, var(--panel));
 }
-.ranges button { position: relative; width: var(--size); height: 36px; font-weight: 600; border-radius: 9px; }
-.ranges button:hover, .ranges button[aria-pressed=true] { color: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .ranges::before { transition: transform 240ms cubic-bezier(.2,.75,.25,1); }
-  .ranges button { transition: color 160ms; }
-  .trend svg { animation: trace-in 300ms ease-out; }
-  @keyframes trace-in { from { opacity: .35; clip-path: inset(0 85% 0 0); } to { clip-path: inset(0 -5%); } }
+.health { font-size: 17px; }
+.health svg { width: 26px; height: 26px; flex: none; }
+.counts { flex-wrap: wrap; gap: 8px 18px; color: var(--muted); font-size: 13px; }
+.counts span { gap: 6px; }
+.counts b { color: var(--ink); }
+.counts i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.analytics { border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
+.analytics p { margin-top: 10px; }
+.ranges { display: flex; background: var(--inset); border-radius: 10px; padding: 4px; }
+.ranges button { width: 50px; height: 36px; border-radius: 7px; font-weight: 600; }
+.ranges button:hover, summary:hover { color: var(--accent); }
+.ranges button[aria-pressed=true] { color: var(--accent); background: var(--panel); box-shadow: 0 1px 4px #1020361a; }
+summary { cursor: pointer; padding-block: 9px; }
+details[open] { flex-basis: 100%; line-height: 1.7; }
+.summary { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px; gap: 6%; }
+dl { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; flex: 1; }
+dl div { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+dt { align-self: center; text-wrap: balance; }
+dd { color: var(--ink); font-weight: 650; letter-spacing: -.035em; font-size: clamp(19px, 3cqw, 30px); }
+.trend { width: 36%; }
+.trend svg { margin-top: 5px; width: 100%; height: 40px; color: var(--accent); }
+.platform + .platform { margin-top: 28px; }
+h2 { font-weight: 650; margin: 0 0 12px 2px; }
+h2 span { color: var(--muted); font-size: 13px; }
+.channels { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(min(100%,400px),1fr)); }
+@container (max-width: 700px) {
+  .summary { flex-wrap: wrap; gap: 16px; }
+  .trend { width: 100%; }
+  .trend svg { height: 32px; }
+  .analytics, .overview { padding: 16px; }
+  .channels { gap: 14px; }
+  .toolbar, .overview, .analytics { margin-bottom: 16px; }
+  .actions:has(nav) { width: 100%; justify-content: space-between; }
+  .actions .refresh { padding: 0 12px; }
+  .actions .refresh span { display: none; }
+  .health { font-size: 16px; }
+  .counts { gap: 6px 12px; }
+  .updated { font-size: 12px; }
+  h1 { font-size: 22px; }
 }
-.rule { flex: 1; line-height: 1.7; }
-.timer { margin-left: auto; }
-.platform { --brand: var(--accent); margin-top: 26px; }
-.platform[data-platform=openai] { --brand: var(--ok); }
-.platform[data-platform=anthropic] { --brand: #b44e21; }
-.dark .platform[data-platform=anthropic] { --brand: #ffae83; }
-.platform h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px 4px; font-weight: 700; font-size: 18px; }
-.platform h2 :deep(svg) { color: var(--brand); }
-.platform h2 span { border-radius: 9px; color: var(--muted); font: 600 12px monospace; padding: 3px 8px; background: var(--inset); border: 1px solid var(--line); }
-.platform :deep(.provider-mark) { color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, transparent); }
-.channels { display: grid; gap: 16px; grid-template-columns: repeat(4,minmax(0,1fr)); }
-@container (max-width: 1360px) { .channels { grid-template-columns: repeat(3,minmax(0,1fr)); } }
-@container (max-width: 1010px) { .channels { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@container (max-width: 730px) {
-  .rule { order: 1; flex-basis: 100%; }
-  .summary { flex-wrap: wrap; padding: 16px; }
-  .overview header { padding: 16px 16px 0; }
-  .trend { width: 100%; max-width: none; margin-top: 10px; }
-  .trend svg { height: 34px; }
-  footer { padding: 8px 12px 12px; gap: 6px; }
-  .ranges { --size: 40px; }
-  .ranges button { height: 44px; }
-  dl { flex-basis: 100%; }
+@container (max-width: 400px) {
+  .controls { gap: 4px; }
+  .ranges { width: 100%; }
+  .ranges button { flex: 1; }
+  .analytics { font-size: 12px; }
 }
-@container (max-width: 670px) { .channels { grid-template-columns: minmax(0,1fr); } }
 </style>

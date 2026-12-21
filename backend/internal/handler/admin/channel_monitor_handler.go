@@ -46,6 +46,7 @@ type channelMonitorCreateRequest struct {
 	APIKey           string            `json:"api_key" binding:"omitempty,max=2000"`
 	PrimaryModel     string            `json:"primary_model" binding:"max=200"`
 	ExtraModels      []string          `json:"extra_models"`
+	GroupID          *int64            `json:"group_id" binding:"omitempty,gt=0"`
 	GroupName        string            `json:"group_name" binding:"max=100"`
 	Enabled          *bool             `json:"enabled"`
 	IntervalSeconds  int               `json:"interval_seconds" binding:"required,min=15,max=3600"`
@@ -70,6 +71,7 @@ type channelMonitorUpdateRequest struct {
 	APIKey           *string            `json:"api_key" binding:"omitempty,max=2000"`
 	PrimaryModel     *string            `json:"primary_model" binding:"omitempty,max=200"`
 	ExtraModels      *[]string          `json:"extra_models"`
+	GroupID          *int64             `json:"group_id" binding:"omitempty,gte=0"`
 	GroupName        *string            `json:"group_name" binding:"omitempty,max=100"`
 	Enabled          *bool              `json:"enabled"`
 	IntervalSeconds  *int               `json:"interval_seconds" binding:"omitempty,min=15,max=3600"`
@@ -95,6 +97,9 @@ type channelMonitorResponse struct {
 	APIKeyDecryptFailed bool                                 `json:"api_key_decrypt_failed"`
 	PrimaryModel        string                               `json:"primary_model"`
 	ExtraModels         []string                             `json:"extra_models"`
+	GroupID             *int64                               `json:"group_id"`
+	Stale               bool                                 `json:"stale,omitempty"`
+	HasAvailability7d   bool                                 `json:"has_availability_7d"`
 	GroupName           string                               `json:"group_name"`
 	Enabled             bool                                 `json:"enabled"`
 	IntervalSeconds     int                                  `json:"interval_seconds"`
@@ -171,6 +176,7 @@ func channelMonitorToResponse(m *service.ChannelMonitor) *channelMonitorResponse
 		APIKeyDecryptFailed: m.APIKeyDecryptFailed,
 		PrimaryModel:        m.PrimaryModel,
 		ExtraModels:         extras,
+		GroupID:             m.GroupID,
 		GroupName:           m.GroupName,
 		Enabled:             m.Enabled,
 		IntervalSeconds:     m.IntervalSeconds,
@@ -291,6 +297,8 @@ func (h *ChannelMonitorHandler) batchSummaryFor(c *gin.Context, items []*service
 // buildListItemResponse 把 monitor + summary 装成 admin list 的响应行。
 func buildListItemResponse(m *service.ChannelMonitor, summary service.MonitorStatusSummary) *channelMonitorResponse {
 	resp := channelMonitorToResponse(m)
+	summary, resp.Stale = summary.Current(m, time.Now())
+	resp.HasAvailability7d = summary.HasAvailability7d
 	resp.PrimaryStatus = summary.PrimaryStatus
 	resp.PrimaryLatencyMs = summary.PrimaryLatencyMs
 	resp.Availability7d = summary.Availability7d
@@ -343,6 +351,7 @@ func (h *ChannelMonitorHandler) Create(c *gin.Context) {
 		APIKey:           req.APIKey,
 		PrimaryModel:     req.PrimaryModel,
 		ExtraModels:      req.ExtraModels,
+		GroupID:          req.GroupID,
 		GroupName:        req.GroupName,
 		Enabled:          enabled,
 		IntervalSeconds:  req.IntervalSeconds,
@@ -439,6 +448,7 @@ func (h *ChannelMonitorHandler) Update(c *gin.Context) {
 		APIKey:           req.APIKey,
 		PrimaryModel:     req.PrimaryModel,
 		ExtraModels:      req.ExtraModels,
+		GroupID:          req.GroupID,
 		GroupName:        req.GroupName,
 		Enabled:          req.Enabled,
 		IntervalSeconds:  req.IntervalSeconds,

@@ -32,6 +32,11 @@ vi.mock('@/features/channel-monitor-v2/MonitorSettingsPanel.vue', () => ({
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
+    groups: { getAll: async () => [
+      { id: 3, name: 'Open', platform: 'openai' },
+      { id: 4, name: 'Other', platform: 'anthropic' },
+      { id: 5, name: 'Mixed', platform: 'composite' },
+    ] },
     channelMonitor: {
       create: monitorCreate,
       update: monitorUpdate,
@@ -168,6 +173,25 @@ describe('MonitorFormDialog linked account selector', () => {
     accountsGetById.mockReset()
     monitorCreate.mockReset().mockResolvedValue({})
     monitorUpdate.mockReset().mockResolvedValue({})
+  })
+
+  it('keeps the billing group separate from the label and clears it on provider change', async () => {
+    const wrapper = mountDialog(makeMonitor({ group_id: 3, group_name: 'Label' }))
+    await flushPromises()
+    const select = wrapper.get('#monitor-billing-group')
+    expect(select.text()).toContain('Open (#3)')
+    expect(select.text()).toContain('Mixed (#5)')
+    expect(select.text()).not.toContain('Other')
+    expect((select.element as HTMLSelectElement).value).toBe('3')
+    await select.setValue('5')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({ group_id: 5, group_name: 'Label' }))
+    await wrapper.get('[data-testid="monitor-provider-anthropic"]').trigger('click')
+    expect((select.element as HTMLSelectElement).selectedIndex).toBe(0)
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({ group_id: 0 }))
   })
 
   it('loads the first page of provider accounts when quota mode is enabled', async () => {

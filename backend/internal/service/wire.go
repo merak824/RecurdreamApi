@@ -1080,7 +1080,7 @@ func ProvideChannelMonitorService(
 	return svc
 }
 
-// ProvideChannelMonitorRunner 创建并启动渠道监控调度器。
+// ProvideChannelMonitorRunner 创建渠道监控调度器；由模式协调器统一启动。
 // 通过 SetScheduler 注入回 service 后再 Start，确保启动时加载所有 enabled monitor，
 // 后续 CRUD 也能即时同步任务表。Runner.Stop 由 cleanup function 调用。
 // settingService 用于 runner 每次 fire 读取功能开关。
@@ -1099,7 +1099,6 @@ func ProvideChannelMonitorRunner(
 		svc.SetScheduler(r)
 		svc.SetQuotaFetcher(quotaFetcher)
 	}
-	r.Start()
 	return r
 }
 
@@ -1118,14 +1117,12 @@ func ProvideChannelMonitorV2Service(repo ChannelMonitorV2Repository, settingServ
 	return svc
 }
 
-// ProvideChannelMonitorV2Aggregator starts the passive minute-rollup worker.
-// Aggregation only runs when channel_monitor_enabled=true and mode=v2 (and V2 config enabled).
-// Set CHANNEL_MONITOR_V2_DISABLE_AGGREGATOR=1 to skip Start (local demo with seeded facts).
-func ProvideChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.DB, settingService *SettingService) *ChannelMonitorV2Aggregator {
+// ProvideChannelMonitorV2Aggregator starts the shared mode coordinator. Disabling
+// the passive worker must not disable active probes in V1.
+func ProvideChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.DB, settingService *SettingService, runner *ChannelMonitorRunner) *ChannelMonitorV2Aggregator {
 	aggregator := NewChannelMonitorV2Aggregator(repo, db, settingService)
-	if os.Getenv("CHANNEL_MONITOR_V2_DISABLE_AGGREGATOR") == "1" {
-		return aggregator
-	}
+	aggregator.runner = runner
+	aggregator.disableV2 = os.Getenv("CHANNEL_MONITOR_V2_DISABLE_AGGREGATOR") == "1"
 	aggregator.Start()
 	return aggregator
 }
