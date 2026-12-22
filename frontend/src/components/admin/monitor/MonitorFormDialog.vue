@@ -304,7 +304,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'saved'): void
+  (e: 'saved', monitor: ChannelMonitor): void
 }>()
 
 const { t } = useI18n()
@@ -901,13 +901,14 @@ async function handleSubmit() {
       // account_id 同理：probe 模式不带账号，update 发 0 显式解绑存量关联
       // （后端 0=清空、null=不动）。仅 update——create 发 0 会落 &0 触发 FK 违约。
       if (!usesQuotaMode.value) req.account_id = 0
-      await adminAPI.channelMonitor.update(target.id, req)
+      const savedMonitor = await adminAPI.channelMonitor.update(target.id, req)
       appStore.showSuccess(t('admin.channelMonitor.updateSuccess'))
+      emit('saved', savedMonitor)
     } else {
-      await adminAPI.channelMonitor.create(buildPayload())
+      const savedMonitor = await adminAPI.channelMonitor.create(buildPayload())
       appStore.showSuccess(t('admin.channelMonitor.createSuccess'))
+      emit('saved', savedMonitor)
     }
-    emit('saved')
     emit('close')
   } catch (err: unknown) {
     appStore.showError(extractApiErrorMessage(err, t('common.error')))

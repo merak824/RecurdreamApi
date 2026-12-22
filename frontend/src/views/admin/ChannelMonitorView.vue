@@ -135,7 +135,7 @@
       :show="showDialog"
       :monitor="editing"
       @close="closeDialog"
-      @saved="reload"
+      @saved="handleMonitorSaved"
     />
 
     <MonitorTemplateManagerDialog
@@ -341,6 +341,21 @@ function openEditDialog(row: ChannelMonitor) {
 function closeDialog() {
   showDialog.value = false
   editing.value = null
+}
+
+function handleMonitorSaved(saved: ChannelMonitor) {
+  const index = monitors.value.findIndex(monitor => monitor.id === saved.id)
+  if (index >= 0) {
+    // The save response already contains the updated monitor. Patch the visible row
+    // directly so an unrelated follow-up list request cannot turn a successful save
+    // into a network-error toast or leave the table waiting.
+    monitors.value[index] = saved
+    return
+  }
+
+  // New monitors are not in the current page yet; reload to place them according
+  // to the active pagination and filters.
+  void reload()
 }
 
 async function toggleEnabled(row: ChannelMonitor) {

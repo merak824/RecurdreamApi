@@ -70,6 +70,12 @@ const DataTableStub = defineComponent({
   template: '<div><div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div></div>',
 })
 
+const MonitorFormDialogStub = defineComponent({
+  name: 'MonitorFormDialog',
+  props: { show: { type: Boolean, default: false }, monitor: { type: Object, default: null } },
+  emits: ['saved', 'close'],
+  template: '<div />',
+})
 function makeMonitor(overrides: Partial<ChannelMonitor> = {}): ChannelMonitor {
   return {
     id: 42,
@@ -117,7 +123,7 @@ function mountView() {
         EmptyState: true,
         HelpTooltip: true,
         Toggle: true,
-        MonitorFormDialog: true,
+        MonitorFormDialog: MonitorFormDialogStub,
         MonitorTemplateManagerDialog: true,
         MonitorRunResultDialog: true,
         MonitorPrimaryModelCell: true,
@@ -140,6 +146,19 @@ describe('ChannelMonitorView duplicate action', () => {
     duplicateMonitor.mockResolvedValue(makeMonitor({ id: 43, name: 'primary (Copy)', enabled: false }))
   })
 
+  it('updates the saved row without making a follow-up list request', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const updated = makeMonitor({ name: 'renamed monitor' })
+
+    wrapper.findComponent(MonitorFormDialogStub).vm.$emit('saved', updated)
+    await flushPromises()
+
+    expect(listMonitors).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(DataTableStub).props('data')).toEqual([updated])
+    expect(showError).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('duplicates the selected monitor, reports success, and refreshes the list', async () => {
     const wrapper = mountView()
     await flushPromises()
