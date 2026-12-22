@@ -788,3 +788,15 @@ gateway:
 **Cipher Suites (TLS 1.2):** `49195`, `49196`, `49199`, `49200` (ECDHE variants)
 
 **Curves:** `29` (X25519), `23` (P-256), `24` (P-384), `25` (P-521)
+
+## Windows 项目部署启动器
+
+双击 [`Open-ProjectDeployment.cmd`](Open-ProjectDeployment.cmd) 打开图形入口。它固定连接 `merak-server:/data/sub2api`，先执行只读 SSH 检查，再允许同模式更新：
+
+- **Docker 蓝绿**：本机 Docker 构建/导出镜像，上传后调用服务器现有 `hot-deploy.sh`；不启用容器内 Supervisor。
+- **systemd 进程热升级**：本机生成前端资源并交叉编译 Linux amd64 二进制，备份服务器当前二进制后调用 `systemctl reload sub2api`，并进行健康检查。
+- 工作区有未提交改动时会提示确认，不会自动 stash、覆盖或清理。
+- 同时检测到两种服务、没有活动服务、状态不明确或选择与当前模式不一致时会停止。当前版本**只支持同模式更新**；跨模式迁移的依赖验证、停旧启新及自动回滚流程尚未实现，因此不会执行 Docker↔systemd 切换，也不会猜测或删除旧模式资源。
+- 部署成功后才写入 `/data/sub2api/state/deployment-mode`。启动器不会在打开时自动部署，也不会自动清理旧二进制备份。
+
+该入口仅在本地运行；部署由操作者点击确认后执行。

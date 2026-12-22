@@ -1,16 +1,22 @@
 # 递归梦境API
 
-递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.29`，并保留 Recurdream 的本地定制。
+递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.32`，并保留 Recurdream 的本地定制。
 
 ## 当前版本
 
-- 当前版本：`v0.2.29-rd.2`
+- 当前版本：`v0.2.32-rd.1`
 - 本仓库主分支：`main`
 - 上游项目：[Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)
-- 上游最新同步版本：[v0.2.29](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.29)
-- Recurdream 定制基线：`v0.2.29` + 本地业务定制
+- 上游最新同步版本：[v0.2.32](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.32)
+- Recurdream 定制基线：`v0.2.32` + 本地业务定制
 
 ## 发布记录
+
+### v0.2.32-rd.1
+
+- 同步上游 Sub2API 0.2.32，保留 Recurdream 本地业务功能与 Docker 蓝绿部署定制。
+- 合入上游 Unix 进程级 Supervisor、Socket FD 继承与优雅停机/热重载能力；该能力仅用于 systemd 进程部署，不替代 Docker 蓝绿模式。
+
 
 这里记录递归梦境API同步上游和本地定制的主要发布节点，方便在 GitHub 主页直接查看版本变化。
 
