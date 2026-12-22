@@ -1,3 +1,3 @@
 @echo off
 setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0ProjectDeploymentLauncher.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%~dp0ProjectDeploymentLauncher.ps1"

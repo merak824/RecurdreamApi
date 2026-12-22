@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -10,8 +10,8 @@ if (!(Test-Path $ssh)) { $ssh = (Get-Command ssh.exe -ErrorAction Stop).Source; 
 $script:mode = 'unknown'; $script:statusText = ''
 function Log([string]$m) { $log.AppendText("[$(Get-Date -Format 'HH:mm:ss')] $m`r`n"); $log.SelectionStart=$log.TextLength; $log.ScrollToCaret(); [Windows.Forms.Application]::DoEvents() }
 function Q([string]$s) { '"'+$s.Replace('"','\"')+'"' }
-function Run([string]$exe,[string[]]$args) {
-  $i=New-Object Diagnostics.ProcessStartInfo; $i.FileName=$exe; $i.Arguments=(($args|%{Q ([string]$_)}) -join ' '); $i.WorkingDirectory=$root; $i.UseShellExecute=$false; $i.CreateNoWindow=$true; $i.RedirectStandardOutput=$true; $i.RedirectStandardError=$true
+function Run([string]$exe,[string[]]$argList) {
+  $i=New-Object Diagnostics.ProcessStartInfo; $i.FileName=$exe; $i.Arguments=(($argList|%{Q ([string]$_)}) -join ' '); $i.WorkingDirectory=$root; $i.UseShellExecute=$false; $i.CreateNoWindow=$true; $i.RedirectStandardOutput=$true; $i.RedirectStandardError=$true
   $p=New-Object Diagnostics.Process; $p.StartInfo=$i; [void]$p.Start(); $o=$p.StandardOutput.ReadToEnd(); $e=$p.StandardError.ReadToEnd(); $p.WaitForExit(); if($o.Trim()){Log $o.TrimEnd()}; if($e.Trim()){Log $e.TrimEnd()}; if($p.ExitCode -ne 0){throw "$([IO.Path]::GetFileName($exe)) exited $($p.ExitCode)"}; return $o
 }
 function SSH([string]$cmd) { Run $ssh @('-o','BatchMode=yes','-o','ConnectTimeout=12','merak-server',$cmd) }
