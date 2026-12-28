@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,12 +24,14 @@ const rdTestCommit = "1234567890123456789012345678901234567890"
 
 type rdTestClient struct {
 	updateServiceGitHubClientStub
-	files map[string][]byte
-	repo  string
+	files    map[string][]byte
+	repo     string
+	deadline time.Time
 }
 
 func (c *rdTestClient) FetchRecentReleases(ctx context.Context, repo string, limit int) ([]*GitHubRelease, error) {
 	c.repo = repo
+	c.deadline, _ = ctx.Deadline()
 	return c.updateServiceGitHubClientStub.FetchRecentReleases(ctx, repo, limit)
 }
 func (c *rdTestClient) DownloadFile(_ context.Context, url, dest string, max int64) error {
@@ -251,8 +254,11 @@ func TestRDAtomicInstallUndoRestartAndRollback(t *testing.T) {
 		require.False(t, info.HasUpdate)
 		err = svc.PerformUpdate(approved)
 		require.Error(t, err)
+		_, err = svc.LocalRollbackVersion(ctx)
+		require.ErrorIs(t, err, ErrRollbackChanged)
 		if attempt == 0 {
-			require.NoError(t, svc.Rollback())
+			require.ErrorIs(t, svc.Rollback(ctx, BackupExpectation{UndoVersion: old}), ErrRollbackChanged)
+			require.NoError(t, svc.Rollback(ctx, BackupExpectation{UndoVersion: v}))
 			pending, required, err := svc.RestoredVersion(ctx)
 			require.NoError(t, err)
 			require.Empty(t, pending)
@@ -266,12 +272,95 @@ func TestRDAtomicInstallUndoRestartAndRollback(t *testing.T) {
 	info, _ = svc.CheckUpdate(ctx, false)
 	require.Empty(t, info.PendingVersion)
 	require.False(t, info.HasUpdate)
-	require.NoError(t, svc.RollbackToVersion(ctx, old))
+	history, err := svc.ListRollbackVersions(ctx)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.NotEmpty(t, history[0].Fingerprint)
+	require.ErrorIs(t, svc.RollbackToVersion(WithUpdateExpectation(ctx, old, "changed"), old), ErrRollbackChanged)
+	require.NoError(t, svc.RollbackToVersion(WithUpdateExpectation(ctx, old, history[0].Fingerprint), old))
 	info, _ = svc.CheckUpdate(ctx, true)
 	require.Equal(t, old, info.PendingVersion)
-	require.NoError(t, svc.Rollback())
+	require.NoError(t, svc.Rollback(ctx, BackupExpectation{}))
 	require.NoError(t, svc.RollbackToVersion(ctx, old))
 	require.NoError(t, os.WriteFile(path+".backup.sha256", []byte(strings.Repeat("0", 64)), 0600))
-	require.ErrorContains(t, svc.Rollback(), "校验失败")
+	require.ErrorContains(t, svc.Rollback(ctx, BackupExpectation{}), "校验失败")
 	require.FileExists(t, path)
+}
+
+func TestRDMetadataTimeoutKeepsLocalState(t *testing.T) {
+	svc, client := rdTestSetup(t)
+	ctx := context.Background()
+	client.recentErr = context.DeadlineExceeded
+	require.NoError(t, os.WriteFile(svc.rd.path+".backup", []byte("unverified"), 0755))
+	require.NoError(t, os.WriteFile(svc.rd.path+".backup.sha256", []byte(strings.Repeat("0", 64)), 0600))
+	info, err := svc.CheckUpdate(ctx, true)
+	require.NoError(t, err)
+	require.False(t, client.deadline.IsZero())
+	require.LessOrEqual(t, time.Until(client.deadline), 8*time.Second)
+	require.NotEmpty(t, info.Warning)
+	require.Empty(t, info.BlockedReason)
+	require.True(t, info.BackupAvailable)
+	require.False(t, info.HasUpdate)
+	// The inexpensive presence hint is never sufficient to list a backup.
+	_, err = svc.LocalRollbackVersion(ctx)
+	require.ErrorContains(t, err, "校验失败")
+	require.Error(t, svc.PerformUpdate(ctx))
+	require.True(t, client.deadline.IsZero(), "the metadata deadline must not shorten installation")
+}
+
+func TestRDLocalBackupWithoutRemoteReleases(t *testing.T) {
+	svc, client := rdTestSetup(t)
+	ctx := context.Background()
+	client.recentErr = errors.New("offline")
+	backup, err := svc.LocalRollbackVersion(ctx)
+	require.NoError(t, err)
+	require.Nil(t, backup)
+	path := svc.rd.path
+	old := svc.currentVersion
+	svc.currentVersion = "0.2.33-rd.1"
+	program := rdTestProgram(t, old)
+	hash := fmt.Sprintf("%x", sha256.Sum256(program))
+	require.NoError(t, os.WriteFile(path+".backup", program, 0755))
+	_, err = svc.LocalRollbackVersion(ctx)
+	require.Error(t, err)
+	meta := path + ".backup.sha256"
+	require.NoError(t, os.WriteFile(meta, []byte(strings.Repeat("0", 64)), 0600))
+	_, err = svc.LocalRollbackVersion(ctx)
+	require.ErrorContains(t, err, "校验失败")
+	require.NoError(t, os.WriteFile(meta, []byte(hash), 0600))
+	backup, err = svc.LocalRollbackVersion(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, backup)
+	require.Equal(t, old, backup.Version)
+	require.Equal(t, hash, backup.Fingerprint)
+	require.NotEmpty(t, backup.BackedUpAt)
+	require.False(t, backup.Newer)
+	// A backup of the active version isn't a historical target.
+	svc.currentVersion = old
+	same, err := svc.LocalRollbackVersion(ctx)
+	require.NoError(t, err)
+	require.Nil(t, same)
+	svc.currentVersion = "0.2.31-rd.1"
+	newer, err := svc.LocalRollbackVersion(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, newer)
+	require.True(t, newer.Newer)
+	svc.currentVersion = "0.2.33-rd.1"
+	for _, expected := range []BackupExpectation{
+		{BackupVersion: old, Fingerprint: "different"},
+		{BackupVersion: "0.2.30-rd.2", Fingerprint: hash},
+		{UndoVersion: svc.currentVersion},
+	} {
+		require.ErrorIs(t, svc.Rollback(ctx, expected), ErrRollbackChanged)
+		require.FileExists(t, path+".backup")
+	}
+	expected := BackupExpectation{BackupVersion: old, Fingerprint: hash}
+	require.NoError(t, svc.Rollback(ctx, expected))
+	version, restart, err := svc.RestoredVersion(ctx)
+	require.NoError(t, err)
+	require.True(t, restart)
+	require.Equal(t, old, version)
+	require.NoFileExists(t, path+".backup")
+	require.NoFileExists(t, meta)
+	require.Empty(t, client.repo)
 }

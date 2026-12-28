@@ -47,7 +47,8 @@ type systemUpdateService interface {
 	CheckInstallSupport() error
 	CheckUpdate(ctx context.Context, force bool) (*service.UpdateInfo, error)
 	PerformUpdate(ctx context.Context) error
-	Rollback() error
+	Rollback(context.Context, service.BackupExpectation) error
+	LocalRollbackVersion(context.Context) (*service.LocalBackup, error)
 	ListRollbackVersions(ctx context.Context) ([]service.RollbackVersion, error)
 	RollbackToVersion(ctx context.Context, version string) error
 }
@@ -153,6 +154,16 @@ func (h *SystemHandler) PerformUpdate(c *gin.Context) {
 // GetRollbackVersions lists versions available for rollback
 // GET /api/v1/admin/system/rollback-versions
 func (h *SystemHandler) GetRollbackVersions(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if c.Query("source") == "local" {
+		backup, err := h.updateSvc.LocalRollbackVersion(c.Request.Context())
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, gin.H{"backup": backup})
+		return
+	}
 	versions, err := h.updateSvc.ListRollbackVersions(c.Request.Context())
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, err.Error())
@@ -164,28 +175,38 @@ func (h *SystemHandler) GetRollbackVersions(c *gin.Context) {
 }
 
 // Rollback restores a previous version.
-// Without a body (or with an empty version) it restores the local .backup binary
-// left by the last in-place update. With {"version": "x.y.z"} it downloads and
-// installs that specific release (must be one of the recent rollback versions).
+// A version selects a remote release. A backup_version and digest select the
+// displayed local backup. An undo_version cancels only that pending installation.
+// No body retains the legacy local restore operation.
 // POST /api/v1/admin/system/rollback
 func (h *SystemHandler) Rollback(c *gin.Context) {
 	var req struct {
 		Version string `json:"version"`
+		service.BackupExpectation
 	}
-	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 		if err := c.ShouldBindJSON(&req); err != nil {
 			response.Error(c, http.StatusBadRequest, "invalid request body")
 			return
 		}
+		req.Version = strings.TrimSpace(req.Version)
+		remote := req.Version != "" && req.BackupVersion == "" && req.UndoVersion == ""
+		local := req.Version == "" && req.BackupVersion != "" && req.Fingerprint != "" && req.UndoVersion == ""
+		undo := req.Version == "" && req.BackupVersion == "" && req.Fingerprint == "" && req.UndoVersion != ""
+		if !remote && !local && !undo {
+			response.Error(c, http.StatusBadRequest, "invalid rollback target")
+			return
+		}
 	}
-	targetVersion := strings.TrimSpace(req.Version)
+	targetVersion := req.Version
 
 	operation := "rollback"
 	if targetVersion != "" {
 		operation = "rollback:" + targetVersion
 	}
 	operationID := buildSystemOperationID(c, operation)
-	payload := gin.H{"operation_id": operationID, "version": targetVersion}
+	payload := gin.H{"operation_id": operationID, "version": targetVersion, "expectation": req.BackupExpectation}
 	executeAdminIdempotentJSON(c, "admin.system.rollback", payload, service.DefaultSystemOperationIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		lock, release, err := h.acquireSystemLock(ctx, operationID)
 		if err != nil {
@@ -197,13 +218,15 @@ func (h *SystemHandler) Rollback(c *gin.Context) {
 			release(releaseReason, succeeded)
 		}()
 
+		rollbackCtx, cancel := systemUpdateContext(ctx)
+		defer cancel()
 		if targetVersion != "" {
-			// 指定版本回退同样要下载完整二进制，与更新一样和请求生命周期解耦。
-			rollbackCtx, cancel := systemUpdateContext(ctx)
-			defer cancel()
+			if req.Fingerprint != "" {
+				rollbackCtx = service.WithUpdateExpectation(rollbackCtx, targetVersion, req.Fingerprint)
+			}
 			err = h.updateSvc.RollbackToVersion(rollbackCtx, targetVersion)
 		} else {
-			err = h.updateSvc.Rollback()
+			err = h.updateSvc.Rollback(rollbackCtx, req.BackupExpectation)
 		}
 		if err != nil {
 			releaseReason = "SYSTEM_ROLLBACK_FAILED"
@@ -213,7 +236,7 @@ func (h *SystemHandler) Rollback(c *gin.Context) {
 		if svc, ok := h.updateSvc.(interface {
 			RestoredVersion(context.Context) (string, bool, error)
 		}); ok && targetVersion == "" {
-			targetVersion, needRestart, err = svc.RestoredVersion(ctx)
+			targetVersion, needRestart, err = svc.RestoredVersion(rollbackCtx)
 			if err != nil {
 				return nil, err
 			}

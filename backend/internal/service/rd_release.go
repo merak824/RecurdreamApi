@@ -134,7 +134,7 @@ func (s *UpdateService) rdRollbackList(ctx context.Context) ([]RollbackVersion, 
 	}
 	list := make([]RollbackVersion, 0, len(choices))
 	for _, r := range choices {
-		list = append(list, RollbackVersion{Version: r.Version, PublishedAt: r.Info.PublishedAt, HTMLURL: r.Info.HTMLURL})
+		list = append(list, RollbackVersion{Version: r.Version, Fingerprint: r.fingerprint(), PublishedAt: r.Info.PublishedAt, HTMLURL: r.Info.HTMLURL})
 	}
 	return list, nil
 }
@@ -197,7 +197,11 @@ func (s *UpdateService) rdInfo(ctx context.Context, r rdRelease) *UpdateInfo {
 }
 
 func (s *UpdateService) checkRD(ctx context.Context, force bool) (*UpdateInfo, error) {
-	r, cached, err := s.latestRD(ctx, force)
+	// Keep the initial local state available even if GitHub hangs. The browser
+	// has a 30s deadline, and the staged binary and issue checks have their own budgets.
+	metadataCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	r, cached, err := s.latestRD(metadataCtx, force)
 	info := s.rdInfo(ctx, r)
 	info.Cached = cached
 	info.ReleaseReview, info.ReviewUnavailable = s.releaseReview(ctx, force)
@@ -384,33 +388,98 @@ func rdChecksumRecord(data []byte, asset GitHubAsset) (string, error) {
 	return commit, nil
 }
 
-func (s *UpdateService) restoreRDBackup() error {
+var ErrRollbackChanged = infraerrors.Conflict("ROLLBACK_CHANGED", "回退目标或安装状态已变化，请重新检查更新")
+
+// BackupExpectation distinguishes a verified history item from undoing a staged install.
+// Empty expectations are reserved for older clients that restore with an empty POST.
+type BackupExpectation struct {
+	BackupVersion string `json:"backup_version"`
+	Fingerprint   string `json:"fingerprint"`
+	UndoVersion   string `json:"undo_version"`
+}
+
+type LocalBackup struct {
+	Version     string `json:"version"`
+	BackedUpAt  string `json:"backed_up_at"`
+	Fingerprint string `json:"fingerprint"`
+	Newer       bool   `json:"newer,omitempty"`
+}
+
+// LocalRollbackVersion is requested only when opening history, independently of GitHub.
+// A staged install uses the separate undo action, never a history row.
+func (s *UpdateService) LocalRollbackVersion(ctx context.Context) (*LocalBackup, error) {
 	if err := s.CheckInstallSupport(); err != nil {
-		return err
+		return nil, err
 	}
-	i := s.rd
-	backup := i.path + ".backup"
+	if st, err := os.Lstat(s.rd.path); err != nil || !os.SameFile(st, s.rd.running) {
+		return nil, ErrRollbackChanged
+	}
+	backup, err := s.verifiedRDBackup(ctx)
+	if err != nil || backup == nil || backup.Version == s.currentVersion {
+		return nil, err
+	}
+	return backup, nil
+}
+
+func (s *UpdateService) verifiedRDBackup(ctx context.Context) (*LocalBackup, error) {
+	backup := s.rd.path + ".backup"
 	meta := backup + ".sha256"
-	for _, path := range []string{backup, meta} {
-		if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() || (path == meta && st.Size() != 64) {
-			return fmt.Errorf("找不到完整的程序备份")
-		}
+	st, fileErr := os.Lstat(backup)
+	check, metaErr := os.Lstat(meta)
+	if os.IsNotExist(fileErr) && os.IsNotExist(metaErr) {
+		return nil, nil
+	}
+	if fileErr != nil || metaErr != nil || !st.Mode().IsRegular() || !check.Mode().IsRegular() || check.Size() != 64 {
+		return nil, fmt.Errorf("找不到完整的程序备份")
 	}
 	expected, err := os.ReadFile(meta)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("无法读取程序备份摘要")
 	}
 	hash, err := binaryDigest(backup)
 	if err != nil || hash != string(expected) {
-		return fmt.Errorf("程序备份校验失败")
+		return nil, fmt.Errorf("程序备份校验失败")
 	}
-	if _, _, err := rdBinaryVersion(context.Background(), backup); err != nil {
+	if current, err := os.Lstat(backup); err != nil || !os.SameFile(st, current) {
+		return nil, ErrRollbackChanged
+	}
+	version, _, err := rdBinaryVersion(ctx, backup)
+	if err != nil {
+		return nil, fmt.Errorf("无法核对备份程序版本")
+	}
+	// The hard link retains the original binary mtime. The digest is created at backup time.
+	return &LocalBackup{
+		Version: version, Fingerprint: hash, BackedUpAt: check.ModTime().UTC().Format(time.RFC3339),
+		Newer: releaseversion.Compare(version, s.currentVersion) > 0,
+	}, nil
+}
+
+func (s *UpdateService) restoreRDBackup(ctx context.Context, expected BackupExpectation) error {
+	backup, err := s.verifiedRDBackup(ctx)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(backup, i.path); err != nil {
+	if backup == nil {
+		return fmt.Errorf("找不到完整的程序备份")
+	}
+	i := s.rd
+	if expected.UndoVersion != "" {
+		pending, err := i.pending(ctx)
+		st, statErr := os.Lstat(i.path + ".backup")
+		if err != nil || pending != expected.UndoVersion || statErr != nil || !os.SameFile(st, i.running) {
+			return ErrRollbackChanged
+		}
+	} else if expected.BackupVersion != "" || expected.Fingerprint != "" {
+		st, err := os.Lstat(i.path)
+		if err != nil || !os.SameFile(st, i.running) || backup.Version != expected.BackupVersion ||
+			backup.Fingerprint != expected.Fingerprint || backup.Version == s.currentVersion {
+			return ErrRollbackChanged
+		}
+	}
+	if err := os.Rename(i.path+".backup", i.path); err != nil {
 		return err
 	}
-	_ = os.Remove(meta)
+	_ = os.Remove(i.path + ".backup.sha256")
 	return nil
 }
 

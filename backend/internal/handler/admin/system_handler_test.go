@@ -29,6 +29,8 @@ type systemHandlerUpdateServiceStub struct {
 	performCtxErr         error
 	performHasDeadline    bool
 	rollbackCall          int
+	backupExpectation     service.BackupExpectation
+	localBackup           *service.LocalBackup
 	rollbackToCall        int
 	rollbackToCtxErr      error
 	rollbackToHasDeadline bool
@@ -53,7 +55,12 @@ func (s *systemHandlerUpdateServiceStub) PerformUpdate(ctx context.Context) erro
 	return s.performErr
 }
 
-func (s *systemHandlerUpdateServiceStub) Rollback() error {
+func (s *systemHandlerUpdateServiceStub) LocalRollbackVersion(context.Context) (*service.LocalBackup, error) {
+	return s.localBackup, nil
+}
+
+func (s *systemHandlerUpdateServiceStub) Rollback(_ context.Context, expected service.BackupExpectation) error {
+	s.backupExpectation = expected
 	s.rollbackCall++
 	return nil
 }
@@ -416,4 +423,31 @@ func TestSystemHandlerRDRestoreReportsPendingVersion(t *testing.T) {
 			require.Equal(t, 1, svc.rollbackCall)
 		})
 	}
+}
+
+func TestSystemHandlerLocalRollbackTarget(t *testing.T) {
+	svc := &systemHandlerUpdateServiceStub{localBackup: &service.LocalBackup{Version: "0.2.32-rd.2", Fingerprint: "hash"}}
+	router := newSystemHandlerTestRouter(t, svc, newMemoryIdempotencyRepoStub())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/system/rollback-versions?source=local", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Body.String(), "0.2.32-rd.2")
+	require.Zero(t, svc.rollbackVersionsCall)
+	post := func(body string) int {
+		r := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/system/rollback", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.ContentLength = -1
+		router.ServeHTTP(r, req)
+		return r.Code
+	}
+	for _, body := range []string{`{}`, `{"backup_version":"0.2.32-rd.2"}`, `{"version":"1","undo_version":"2"}`,
+		`{"version":"1","backup_version":"2","fingerprint":"hash"}`} {
+		require.Equal(t, http.StatusBadRequest, post(body))
+	}
+	require.Zero(t, svc.rollbackCall)
+	require.Equal(t, http.StatusOK, post(`{"backup_version":"0.2.32-rd.2","fingerprint":"hash"}`))
+	require.Equal(t, service.BackupExpectation{BackupVersion: "0.2.32-rd.2", Fingerprint: "hash"}, svc.backupExpectation)
+	require.Zero(t, svc.rollbackToCall)
 }

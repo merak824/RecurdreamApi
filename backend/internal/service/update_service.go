@@ -114,6 +114,7 @@ type GitHubRelease struct {
 
 // RollbackVersion describes a release version the system can roll back to
 type RollbackVersion struct {
+	Fingerprint string `json:"fingerprint"`
 	Version     string `json:"version"` // without "v" prefix, e.g. "0.1.146"
 	PublishedAt string `json:"published_at"`
 	HTMLURL     string `json:"html_url"`
@@ -160,11 +161,11 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 	return s.installRDUpdate(ctx)
 }
 
-func (s *UpdateService) Rollback() error {
+func (s *UpdateService) Rollback(ctx context.Context, expected BackupExpectation) error {
 	if err := s.CheckInstallSupport(); err != nil {
 		return err
 	}
-	return s.restoreRDBackup()
+	return s.restoreRDBackup(ctx, expected)
 }
 
 func (s *UpdateService) ListRollbackVersions(ctx context.Context) ([]RollbackVersion, error) {
@@ -185,6 +186,10 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 	}
 	for _, r := range choices {
 		if r.Version == target {
+			if expected, ok := ctx.Value(updateExpectation{}).(updateExpectation); ok &&
+				(expected.version != target || expected.fingerprint != r.fingerprint()) {
+				return ErrRollbackChanged
+			}
 			return s.applyRD(ctx, r)
 		}
 	}

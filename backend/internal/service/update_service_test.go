@@ -91,8 +91,10 @@ func TestUpdateServiceReadOnlyBuilds(t *testing.T) {
 			}
 			require.NotEmpty(t, info.BlockedReason)
 			require.ErrorIs(t, svc.PerformUpdate(WithUpdateExpectation(ctx, info.TargetVersion, info.ReleaseFingerprint)), want)
-			require.ErrorIs(t, svc.Rollback(), want)
+			require.ErrorIs(t, svc.Rollback(ctx, BackupExpectation{}), want)
 			require.ErrorIs(t, svc.RollbackToVersion(ctx, "0.2.30-rd.1"), want)
+			_, err = svc.LocalRollbackVersion(ctx)
+			require.ErrorIs(t, err, want)
 			_, err = svc.ListRollbackVersions(ctx)
 			require.ErrorIs(t, err, want)
 		})
