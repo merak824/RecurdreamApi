@@ -88,3 +88,8 @@ Docker restores existing containers after a host restart.
 
 - [GitHub Repository](https://github.com/weishaw/sub2api)
 - [Documentation](https://github.com/weishaw/sub2api#readme)
+
+## Recurdream custom updates
+
+Container builds can check published versions only. For production installation,
+online updates and rollback, see the [Linux systemd guide](RD_RELEASE_CN.md).

@@ -15,8 +15,8 @@ Usage:
   bash deploy/build_image.sh [--tag IMAGE] [--dockerfile FILE] [--save ARCHIVE.tar.gz]
 
 Examples:
-  IMAGE_TAG=sub2api-hot:0.1.129 bash deploy/build_image.sh --save /tmp/sub2api-hot.tar.gz
-  bash deploy/build_image.sh --tag sub2api-hot:local --dockerfile Dockerfile.prebuilt
+  IMAGE_TAG=sub2api:local bash deploy/build_image.sh --save /tmp/sub2api.tar.gz
+  bash deploy/build_image.sh --tag sub2api:local --dockerfile Dockerfile
 EOF
 }
 

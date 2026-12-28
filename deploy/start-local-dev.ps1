@@ -1,4 +1,4 @@
-﻿param([string]$DevDirectory = 'E:\DevTools\recurdream-api-dev')
+﻿param([string]$DevDirectory = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'dev'))
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $DevDirectory 'start-dev.ps1'

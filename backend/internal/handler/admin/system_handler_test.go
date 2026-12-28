@@ -20,6 +20,7 @@ import (
 )
 
 type systemHandlerUpdateServiceStub struct {
+	supportErr            error
 	performErr            error
 	updateInfo            *service.UpdateInfo
 	checkErr              error
@@ -38,21 +39,7 @@ type systemHandlerUpdateServiceStub struct {
 	rollbackVersionsCall  int
 }
 
-type asyncSystemHandlerUpdateServiceStub struct {
-	systemHandlerUpdateServiceStub
-	startResult  *service.UpdateExecution
-	startErr     error
-	statusResult *service.UpdateExecution
-	statusErr    error
-}
-
-func (s *asyncSystemHandlerUpdateServiceStub) StartUpdate(context.Context) (*service.UpdateExecution, error) {
-	return s.startResult, s.startErr
-}
-
-func (s *asyncSystemHandlerUpdateServiceStub) GetUpdateStatus(context.Context, string) (*service.UpdateExecution, error) {
-	return s.statusResult, s.statusErr
-}
+func (s *systemHandlerUpdateServiceStub) CheckInstallSupport() error { return s.supportErr }
 
 func (s *systemHandlerUpdateServiceStub) CheckUpdate(_ context.Context, force bool) (*service.UpdateInfo, error) {
 	s.checkForces = append(s.checkForces, force)
@@ -120,60 +107,17 @@ func newSystemHandlerTestRouter(t *testing.T, updateSvc systemUpdateService, rep
 
 	router := gin.New()
 	router.POST("/api/v1/admin/system/update", handler.PerformUpdate)
-	router.GET("/api/v1/admin/system/update/:operation_id", handler.GetUpdateStatus)
 	router.POST("/api/v1/admin/system/rollback", handler.Rollback)
 	router.GET("/api/v1/admin/system/rollback-versions", handler.GetRollbackVersions)
 	router.POST("/api/v1/admin/system/restart", handler.RestartService)
 	return router
 }
 
-func TestSystemHandlerStartsAgentBackedUpdate(t *testing.T) {
-	updateSvc := &asyncSystemHandlerUpdateServiceStub{
-		startResult: &service.UpdateExecution{
-			OperationID: "update-1",
-			Version:     "0.2.5",
-			Status:      "queued",
-			Message:     "update accepted",
-		},
-	}
-	repo := newMemoryIdempotencyRepoStub()
-	router := newSystemHandlerTestRouter(t, updateSvc, repo)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/system/update", nil)
-	req.Header.Set("Idempotency-Key", "agent-update")
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	var body systemUpdateResponseEnvelope
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Equal(t, "update-1", body.Data.OperationID)
-	require.Equal(t, "queued", body.Data.Status)
-	require.Equal(t, "0.2.5", body.Data.Version)
-	require.False(t, body.Data.NeedRestart)
-}
-
-func TestSystemHandlerReturnsAgentUpdateStatus(t *testing.T) {
-	updateSvc := &asyncSystemHandlerUpdateServiceStub{
-		statusResult: &service.UpdateExecution{
-			OperationID: "update-1",
-			Version:     "0.2.5",
-			Status:      "succeeded",
-		},
-	}
-	repo := newMemoryIdempotencyRepoStub()
-	router := newSystemHandlerTestRouter(t, updateSvc, repo)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/system/update/update-1", nil)
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	var body struct {
-		Data service.UpdateExecution `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Equal(t, "succeeded", body.Data.Status)
+func TestSystemHandlerReadOnlyBuildCannotRestart(t *testing.T) {
+	r := newSystemHandlerTestRouter(t, &systemHandlerUpdateServiceStub{supportErr: service.ErrUpdateBlocked}, newMemoryIdempotencyRepoStub())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/admin/system/restart", nil))
+	require.Equal(t, http.StatusConflict, w.Code)
 }
 
 func requireSystemLockStatus(t *testing.T, repo *memoryIdempotencyRepoStub, wantStatus string) {
@@ -428,4 +372,48 @@ func TestSystemHandlerRestartServiceReturnsBootIDAndInvokesSupervisorReload(t *t
 	require.Eventually(t, func() bool {
 		return reloaded.Load() == 1
 	}, 2*time.Second, 20*time.Millisecond)
+}
+
+type rdSystemHandlerStub struct {
+	systemHandlerUpdateServiceStub
+	restored string
+}
+
+func (s *rdSystemHandlerStub) CurrentVersion() string { return "0.2.32-rd.2" }
+func (s *rdSystemHandlerStub) RestoredVersion(context.Context) (string, bool, error) {
+	return s.restored, s.restored != "", nil
+}
+
+func TestSystemHandlerRDVersionDoesNotContactGitHub(t *testing.T) {
+	svc := &rdSystemHandlerStub{}
+	handler := NewSystemHandler(svc, nil)
+	rec := httptest.NewRecorder()
+	router := gin.New()
+	router.GET("/version", handler.GetVersion)
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/version", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	var result systemUpdateResponseEnvelope
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Equal(t, svc.CurrentVersion(), result.Data.Version)
+	require.Empty(t, svc.checkForces)
+}
+
+func TestSystemHandlerRDRestoreReportsPendingVersion(t *testing.T) {
+	for _, v := range []string{"", "0.2.32-rd.1"} {
+		t.Run("restored="+v, func(t *testing.T) {
+			svc := &rdSystemHandlerStub{restored: v}
+			router := newSystemHandlerTestRouter(t, svc, newMemoryIdempotencyRepoStub())
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/system/rollback", nil)
+			req.Header.Set("Idempotency-Key", "rd-restore")
+			router.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var result systemUpdateResponseEnvelope
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+			require.Equal(t, v, result.Data.Version)
+			require.Equal(t, v != "", result.Data.NeedRestart)
+			require.Equal(t, 1, svc.rollbackCall)
+		})
+	}
 }

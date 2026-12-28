@@ -1,14 +1,15 @@
 # Windows 本地开发环境
 
-本机只使用一套 dev 开发环境。源码目录为
-E:\AI Documents\本地服务器\recurdream-api，
-运行配置和本机脚本目录为 E:\DevTools\recurdream-api-dev。
+本机只使用一套 dev 开发环境，不另设 preview。项目说明在 [工作台项目入口](../../README.md)。
+源码与 Git 仓库位于 `E:\AI Documents\projects\recurdream-api\work`，
+同级的 `dev` 目录保存本机配置、脚本、运行日志、备份和发布资料。
 
 ## 启动和验证
 
-在项目根目录的 PowerShell 中运行：
+在 PowerShell 中进入源码仓库（不是工作台项目根目录），再启动。首次启动前先核对 Docker Desktop 的 desktop-linux 上下文、原有数据卷、服务归属与端口。
 
 ~~~powershell
+Set-Location 'E:\AI Documents\projects\recurdream-api\work'
 & .\deploy\start-local-dev.ps1
 ~~~
 
@@ -24,14 +25,14 @@ E:\AI Documents\本地服务器\recurdream-api，
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:8080/health
-docker --context desktop-linux compose -f E:\DevTools\recurdream-api-dev\compose.yml ps
+docker --context desktop-linux compose -f ..\dev\compose.yml ps
 docker --context desktop-linux logs --tail 80 recurdream-backend-dev
 ~~~
 
 前端修改由 Vite 更新。后端使用源码挂载和 go run，修改 Go 代码后运行：
 
 ~~~powershell
-& E:\DevTools\recurdream-api-dev\restart-backend.ps1
+& ..\dev\restart-backend.ps1
 ~~~
 
 前端日志在辅助目录的 logs\frontend.stdout.log 和 logs\frontend.stderr.log。
@@ -50,6 +51,12 @@ docker --context desktop-linux logs --tail 80 recurdream-backend-dev
 - deploy\docker-compose.dev.yml 是上游提供的通用构建方案；本机使用上面的启动器，
   不要同时再启动第二套占用相同端口的开发服务。
 
+## 管理员版本菜单
+
+后端直接使用与 go.mod 匹配的 Go 镜像，仅挂载 backend 源码及原有 Go 缓存。第一次切换配置前检查旧容器和数据卷，确认归属后通过启动器让 Compose 更新后端容器，单纯重启无法刷新挂载。
+
+**检查更新** 读取自有仓库已发布的二开安装包。本机开发和容器环境仅可查看，服务端也会拦截安装、重启及回退请求。生产操作见[在线更新指南](RD_RELEASE_CN.md)。
+
 ## 2026-12-17 合并记录
 
 原本有两套本地数据库。此次以正在使用的那套业务数据为准，迁入新的 dev 数据卷；
@@ -61,7 +68,7 @@ docker --context desktop-linux logs --tail 80 recurdream-backend-dev
 数据库版本以 Compose 和现场容器为准，Go 版本以 backend\go.mod 为准。
 服务状态、端口和路径发生变化时同步更新本文档。
 
-## 本次验证与既有账号状态
+## 2026-12-17 合并时的验证与既有账号状态（不是工作台迁移后的实测）
 
 - 已验证 Windows PowerShell 启动器可重复执行，后端重启后重新通过健康检查。
 - 前端首页、后端健康接口、经前端代理的公开配置接口均返回 HTTP 200。

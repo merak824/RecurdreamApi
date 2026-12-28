@@ -1,6 +1,0 @@
-*
-
-!backend/
-!backend/**
-!deploy/
-!deploy/docker-entrypoint.sh

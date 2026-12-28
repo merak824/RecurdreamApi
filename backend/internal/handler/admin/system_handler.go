@@ -44,16 +44,12 @@ func systemUpdateContext(ctx context.Context) (context.Context, context.CancelFu
 }
 
 type systemUpdateService interface {
+	CheckInstallSupport() error
 	CheckUpdate(ctx context.Context, force bool) (*service.UpdateInfo, error)
 	PerformUpdate(ctx context.Context) error
 	Rollback() error
 	ListRollbackVersions(ctx context.Context) ([]service.RollbackVersion, error)
 	RollbackToVersion(ctx context.Context, version string) error
-}
-
-type asyncSystemUpdateService interface {
-	StartUpdate(ctx context.Context) (*service.UpdateExecution, error)
-	GetUpdateStatus(ctx context.Context, operationID string) (*service.UpdateExecution, error)
 }
 
 // NewSystemHandler creates a new SystemHandler
@@ -67,7 +63,16 @@ func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOper
 // GetVersion returns the current version
 // GET /api/v1/admin/system/version
 func (h *SystemHandler) GetVersion(c *gin.Context) {
-	info, _ := h.updateSvc.CheckUpdate(c.Request.Context(), false)
+	c.Header("Cache-Control", "no-store")
+	if svc, ok := h.updateSvc.(interface{ CurrentVersion() string }); ok {
+		response.Success(c, gin.H{"version": svc.CurrentVersion()})
+		return
+	}
+	info, err := h.updateSvc.CheckUpdate(c.Request.Context(), false)
+	if err != nil || info == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Version unavailable")
+		return
+	}
 	response.Success(c, gin.H{
 		"version": info.CurrentVersion,
 	})
@@ -88,8 +93,19 @@ func (h *SystemHandler) CheckUpdates(c *gin.Context) {
 // PerformUpdate downloads and applies the update
 // POST /api/v1/admin/system/update
 func (h *SystemHandler) PerformUpdate(c *gin.Context) {
+	var req struct {
+		ExpectedVersion string `json:"expected_version"`
+		Fingerprint     string `json:"fingerprint"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+		if err := c.ShouldBindJSON(&req); err != nil || req.ExpectedVersion == "" {
+			response.Error(c, http.StatusBadRequest, "invalid update expectation")
+			return
+		}
+	}
 	operationID := buildSystemOperationID(c, "update")
-	payload := gin.H{"operation_id": operationID}
+	payload := gin.H{"operation_id": operationID, "expected_version": req.ExpectedVersion, "fingerprint": req.Fingerprint}
 	executeAdminIdempotentJSON(c, "admin.system.update", payload, service.DefaultSystemOperationIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		lock, release, err := h.acquireSystemLock(ctx, operationID)
 		if err != nil {
@@ -103,45 +119,7 @@ func (h *SystemHandler) PerformUpdate(c *gin.Context) {
 
 		updateCtx, cancel := systemUpdateContext(ctx)
 		defer cancel()
-		if asyncSvc, ok := h.updateSvc.(asyncSystemUpdateService); ok {
-			execution, err := asyncSvc.StartUpdate(updateCtx)
-			if err != nil {
-				if errors.Is(err, service.ErrNoUpdateAvailable) {
-					info, checkErr := h.updateSvc.CheckUpdate(updateCtx, false)
-					if checkErr != nil {
-						releaseReason = "SYSTEM_UPDATE_FAILED"
-						return nil, checkErr
-					}
-					succeeded = true
-					return gin.H{
-						"message":            "Already up to date",
-						"already_up_to_date": true,
-						"current_version":    info.CurrentVersion,
-						"latest_version":     info.LatestVersion,
-						"operation_id":       lock.OperationID(),
-					}, nil
-				}
-				releaseReason = "SYSTEM_UPDATE_FAILED"
-				return nil, err
-			}
-			if execution == nil {
-				releaseReason = "SYSTEM_UPDATE_FAILED"
-				return nil, errors.New("update service returned an empty operation")
-			}
-			succeeded = true
-			message := execution.Message
-			if message == "" {
-				message = "Update accepted. Deployment is in progress."
-			}
-			return gin.H{
-				"message":      message,
-				"need_restart": execution.NeedRestart,
-				"operation_id": execution.OperationID,
-				"status":       execution.Status,
-				"version":      execution.Version,
-			}, nil
-		}
-
+		updateCtx = service.WithUpdateExpectation(updateCtx, req.ExpectedVersion, req.Fingerprint)
 		if err := h.updateSvc.PerformUpdate(updateCtx); err != nil {
 			if errors.Is(err, service.ErrNoUpdateAvailable) {
 				info, checkErr := h.updateSvc.CheckUpdate(updateCtx, false)
@@ -164,32 +142,12 @@ func (h *SystemHandler) PerformUpdate(c *gin.Context) {
 		succeeded = true
 
 		return gin.H{
+			"version":      req.ExpectedVersion,
 			"message":      "Update completed. Please restart the service.",
 			"need_restart": true,
 			"operation_id": lock.OperationID(),
 		}, nil
 	})
-}
-
-// GetUpdateStatus returns the state of a Docker host-agent deployment.
-// GET /api/v1/admin/system/update/:operation_id
-func (h *SystemHandler) GetUpdateStatus(c *gin.Context) {
-	asyncSvc, ok := h.updateSvc.(asyncSystemUpdateService)
-	if !ok {
-		response.Error(c, http.StatusNotImplemented, "container update agent is not supported")
-		return
-	}
-	operationID := strings.TrimSpace(c.Param("operation_id"))
-	if operationID == "" || strings.Contains(operationID, "/") {
-		response.Error(c, http.StatusBadRequest, "invalid update operation id")
-		return
-	}
-	execution, err := asyncSvc.GetUpdateStatus(c.Request.Context(), operationID)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	response.Success(c, execution)
 }
 
 // GetRollbackVersions lists versions available for rollback
@@ -251,11 +209,23 @@ func (h *SystemHandler) Rollback(c *gin.Context) {
 			releaseReason = "SYSTEM_ROLLBACK_FAILED"
 			return nil, err
 		}
+		needRestart := true
+		if svc, ok := h.updateSvc.(interface {
+			RestoredVersion(context.Context) (string, bool, error)
+		}); ok && targetVersion == "" {
+			targetVersion, needRestart, err = svc.RestoredVersion(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
 		succeeded = true
-
+		message := "Rollback completed. Please restart the service."
+		if !needRestart {
+			message = "Restored the running binary."
+		}
 		return gin.H{
-			"message":      "Rollback completed. Please restart the service.",
-			"need_restart": true,
+			"message":      message,
+			"need_restart": needRestart,
 			"version":      targetVersion,
 			"operation_id": lock.OperationID(),
 		}, nil
@@ -277,6 +247,9 @@ func (h *SystemHandler) RestartService(c *gin.Context) {
 			release("", succeeded)
 		}()
 
+		if err := h.updateSvc.CheckInstallSupport(); err != nil {
+			return nil, err
+		}
 		// Schedule service restart in background after sending response.
 		// Under the process-level blue-green supervisor, this triggers a zero-downtime
 		// worker reload while keeping the current worker serving until the new worker is READY.

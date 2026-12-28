@@ -480,3 +480,21 @@ func (s *GitHubReleaseServiceSuite) TestFetchChecksumFile_ContextCancel() {
 func TestGitHubReleaseServiceSuite(t *testing.T) {
 	suite.Run(t, new(GitHubReleaseServiceSuite))
 }
+
+func TestGitHubReleasePrivateRDAsset(t *testing.T) {
+	c := newTestGitHubReleaseClient()
+	c.updateGitHubToken = "test"
+	req, err := c.assetRequest(context.Background(), "https://api.github.com/repos/merak824/RecurdreamApi/releases/assets/21")
+	require.NoError(t, err)
+	require.Equal(t, "Bearer test", req.Header.Get("Authorization"))
+	require.Equal(t, "application/octet-stream", req.Header.Get("Accept"))
+	redirected, err := http.NewRequest(http.MethodGet, "https://release-assets.githubusercontent.com/one", nil)
+	require.NoError(t, err)
+	redirected.Header = req.Header.Clone()
+	require.NoError(t, githubAPICheckRedirect(nil)(redirected, []*http.Request{req}))
+	require.Empty(t, redirected.Header.Get("Authorization"))
+	require.Error(t, githubAPICheckRedirect(nil)(redirected, make([]*http.Request, 10)))
+	other, err := c.assetRequest(context.Background(), "https://api.github.com/repos/other/repo/releases/assets/21")
+	require.NoError(t, err)
+	require.Empty(t, other.Header.Get("Authorization"))
+}

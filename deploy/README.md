@@ -2,12 +2,15 @@
 
 This directory contains files for deploying Sub2API on Linux servers and Apple-silicon Macs.
 
+## Recurdream 二开版
+
+Linux systemd 生产环境请使用[自动打包和在线更新指南](RD_RELEASE_CN.md)。GitHub Actions 生成二开 Release，管理员在原版本菜单依次检查、安装和重启。
+
 ## Deployment Methods
 
 | Method | Best For | Setup Wizard |
 |--------|----------|--------------|
 | **Docker Compose** | Quick setup, all-in-one | Not needed (auto-setup) |
-| **Blue/Green Hot Deploy** | Production Docker updates with minimal downtime | Not needed (auto-setup) |
 | **Apple container** | Native local stack on macOS 26 | Not needed (auto-setup) |
 | **Binary Install** | Production servers, systemd | Web-based wizard |
 
@@ -17,11 +20,7 @@ This directory contains files for deploying Sub2API on Linux servers and Apple-s
 |------|-------------|
 | `docker-compose.yml` | Docker Compose configuration (named volumes) |
 | `docker-compose.local.yml` | Docker Compose configuration (local directories, easy migration) |
-| `docker-compose.hot.yml` | Blue/green Docker Compose configuration for hot deployment |
 | `docker-deploy.sh` | **One-click Docker deployment script (recommended)** |
-| `hot-deploy.sh` | Blue/green deployment script with health checks and nginx switching |
-| `nginx-sub2api.conf.template` | nginx upstream template used by `hot-deploy.sh` |
-| `HOT_DEPLOY_CN.md` | Chinese quick guide for hot deployment |
 | `apple-container.sh` | Native Apple `container` lifecycle script |
 | `APPLE_CONTAINER.md` | Apple `container` deployment and operations guide |
 | `.env.example` | Container environment variables template |
@@ -132,133 +131,6 @@ docker compose -f docker-compose.local.yml logs -f sub2api
 | **docker-compose.yml** | Named volumes (/var/lib/docker/volumes/) | ⚠️ Requires docker commands | Simple setup, don't need migration |
 
 **Recommendation:** Use `docker-compose.local.yml` (deployed by `docker-deploy.sh`) for easier data management and migration.
-
-### Blue/Green Hot Deployment
-
-Use this when you want the public port to stay online while deploying a new Docker image. The stack runs nginx on `SERVER_PORT` and switches traffic between `sub2api-blue` and `sub2api-green` only after the new slot passes `/health`.
-
-First-time hot deploy from a cloned repository:
-
-```bash
-cd deploy
-cp .env.example .env
-nano .env  # Set POSTGRES_PASSWORD, JWT_SECRET, TOTP_ENCRYPTION_KEY, etc.
-mkdir -p data postgres_data redis_data
-bash hot-deploy.sh --build
-```
-
-Deploy a published image instead of building locally:
-
-```bash
-cd deploy
-SUB2API_IMAGE=ghcr.io/merak824/recurdreamapi:latest bash hot-deploy.sh
-```
-
-#### Admin Docker update button
-
-For the admin **Update now** button to update a Docker deployment, install the
-host-side update agent before starting the blue/green stack. The application
-container receives only the agent Unix socket; it never receives
-`/var/run/docker.sock` or arbitrary shell access.
-
-The agent installation requires the runtime bundle's
-`recurdream-update-agent` binary and `update-agent.service` template:
-
-```bash
-cd /data/sub2api
-sudo UPDATE_AGENT_DEPLOY_PATH=/data/sub2api/deploy \
-  UPDATE_AGENT_IMAGE=ghcr.io/merak824/recurdreamapi \
-  UPDATE_AGENT_DRAIN_SECONDS=300 \
-  bash install-update-agent.sh \
-    /tmp/recurdream-update-agent \
-    /tmp/update-agent.service
-```
-
-The agent accepts only a newer `major.minor.patch` version, runs the fixed
-`hot-deploy.sh` command, and uses a 300-second drain window with
-`KEEP_OLD=false`. Set `UPDATE_AGENT_SOCKET_GID` in `.env` to the group ID that
-owns the host socket (`0` when the service runs as root). The current state is
-stored in `/data/sub2api/.update-agent/current-version`; logs are under
-`/var/log/recurdream-update-agent/`.
-
-After installation, click **Update now** in the administrator version menu.
-The page polls the operation until the new slot is healthy and refreshes the
-displayed version after traffic switches.
-
-Update from GitHub with a local Docker build:
-
-```bash
-git pull
-cd deploy
-bash hot-deploy.sh --build
-```
-
-Do not build on very small production servers. `--build` compiles the frontend and Go backend and can put enough CPU/memory pressure on a 1-2GB host to affect live traffic. The script refuses `--build` below `HOT_DEPLOY_MIN_BUILD_MEM_MB` unless `ALLOW_LOW_RESOURCE_BUILD=true` is set.
-
-Recommended low-resource flow:
-
-```bash
-# Build on a workstation or CI runner.
-IMAGE_TAG=sub2api-hot:0.1.129 bash deploy/build_image.sh --save /tmp/sub2api-hot-0.1.129.tar.gz
-
-# Copy the archive to the server, then deploy from the runtime directory.
-scp /tmp/sub2api-hot-0.1.129.tar.gz root@server:/tmp/
-cd /data/sub2api
-KEEP_OLD=true DRAIN_SECONDS=300 bash hot-deploy.sh --load-image /tmp/sub2api-hot-0.1.129.tar.gz --keep-old
-```
-
-If you are migrating from `docker-compose.local.yml`, the script can take over from the legacy `sub2api` container. It starts the new blue/green slot first, then stops only the old app container so nginx can bind the public port while PostgreSQL and Redis keep running:
-
-```bash
-cd deploy
-bash hot-deploy.sh --build
-```
-
-Useful options:
-
-```bash
-# Keep the old slot running after traffic switches, useful for very long streams.
-KEEP_OLD=true bash hot-deploy.sh --build
-
-# Increase the default 15 second drain window before the old slot is stopped.
-DRAIN_SECONDS=120 bash hot-deploy.sh --build
-
-# Skip image pulling when deploying a local image tag.
-bash hot-deploy.sh --image sub2api:local --no-pull
-
-# Load a docker save archive before switching traffic.
-bash hot-deploy.sh --load-image /tmp/sub2api-hot.tar.gz --keep-old
-```
-
-Notes:
-
-- Database migrations must be backward compatible with the currently running version. The app serializes migrations with a PostgreSQL advisory lock, but no deployment script can make a breaking schema change zero-downtime.
-- Daily hot deploys pull and replace only the Sub2API app image; PostgreSQL and Redis are not recreated as part of an app release.
-- If both `./config.yaml` and `./data/config.yaml` exist, they must match. Older compose files could bind `./config.yaml` directly, while the hot deploy compose mounts only `./data`.
-- The old slot is stopped after the switch by default to avoid duplicate background jobs. Use `KEEP_OLD=true` only when you plan to stop it manually after active streams drain.
-- Runtime files generated by the script live under `deploy/nginx/conf.d/` and `deploy/.hotdeploy/`.
-
-### Manual GitHub Actions Deployment
-
-The repository includes a manual workflow at `.github/workflows/deploy.yml`. It appears in GitHub under **Actions -> Deploy to server -> Run workflow**.
-
-Before running it, configure these repository secrets in **Settings -> Secrets and variables -> Actions**:
-
-| Secret | Required | Example | Notes |
-|--------|----------|---------|-------|
-| `SERVER_HOST` | Yes | `47.85.29.80` | Server IP or DNS name |
-| `SERVER_USER` | Yes | `root` | SSH user with Docker access and write access to `deploy_path` |
-| `SERVER_SSH_KEY` | Yes | private key text | Private key used by GitHub Actions to SSH into the server |
-| `SERVER_PORT` | No | `22` | SSH port; defaults to `22` |
-| `SERVER_SSH_KNOWN_HOSTS` | Recommended | output of `ssh-keyscan -p 22 47.85.29.80` | Pins the server host key; if omitted, the workflow scans it during the run |
-
-The workflow builds the Docker image on GitHub's runner, saves it as a compressed archive, uploads it to the server, copies the latest hot-deploy runtime files into `deploy_path`, then runs:
-
-```bash
-bash hot-deploy.sh --load-image /tmp/sub2api-hot-<sha>.tar.gz
-```
-
-By default `keep_old` is disabled. After the new slot passes health checks and traffic switches, the workflow waits for the default 300-second drain window and then stops the previous blue/green app slot. Enable `keep_old` explicitly only when extended observation or unusually long-lived streams require the previous slot to remain running, and stop it manually afterward.
 
 ### How Auto-Setup Works
 
@@ -392,7 +264,7 @@ docker compose down -v
 | `ADMIN_EMAIL` | No | *(auto-generated)* | Admin email (login username) |
 | `ADMIN_PASSWORD` | No | *(auto-generated)* | Admin password (8-72 bytes) |
 | `TZ` | No | `Asia/Shanghai` | Timezone |
-| `UPDATE_GITHUB_TOKEN` | No | *(empty)* | Token for `api.github.com` release checks only; asset downloads remain anonymous. |
+| `UPDATE_GITHUB_TOKEN` | No | *(empty)* | Read-only GitHub API token for Recurdream release checks. |
 | `GEMINI_OAUTH_CLIENT_ID` | No | *(builtin)* | Google OAuth client ID (Gemini OAuth). Leave empty to use the built-in Gemini CLI client. |
 | `GEMINI_OAUTH_CLIENT_SECRET` | No | *(builtin)* | Google OAuth client secret (Gemini OAuth). Leave empty to use the built-in Gemini CLI client. |
 | `GEMINI_OAUTH_SCOPES` | No | *(default)* | OAuth scopes (Gemini OAuth) |
@@ -789,14 +661,6 @@ gateway:
 
 **Curves:** `29` (X25519), `23` (P-256), `24` (P-384), `25` (P-521)
 
-## Windows 项目部署启动器
+## Windows 应急部署
 
-双击 [`Open-ProjectDeployment.cmd`](Open-ProjectDeployment.cmd) 打开图形入口。它固定连接 `merak-server:/data/sub2api`，先执行只读 SSH 检查，再允许同模式更新：
-
-- **Docker 蓝绿**：本机 Docker 构建/导出镜像，上传后调用服务器现有 `hot-deploy.sh`；不启用容器内 Supervisor。
-- **systemd 进程热升级**：本机生成前端资源并交叉编译 Linux amd64 二进制，备份服务器当前二进制后调用 `systemctl reload sub2api`，并进行健康检查。
-- 工作区有未提交改动时会提示确认，不会自动 stash、覆盖或清理。
-- 同时检测到两种服务、没有活动服务、状态不明确或选择与当前模式不一致时会停止。当前版本**只支持同模式更新**；跨模式迁移的依赖验证、停旧启新及自动回滚流程尚未实现，因此不会执行 Docker↔systemd 切换，也不会猜测或删除旧模式资源。
-- 部署成功后才写入 `/data/sub2api/state/deployment-mode`。启动器不会在打开时自动部署，也不会自动清理旧二进制备份。
-
-该入口仅在本地运行；部署由操作者点击确认后执行。
+双击 [Open-ProjectDeployment.cmd](Open-ProjectDeployment.cmd) 打开 systemd 应急工具。启动不会连接服务器。预检条件、操作步骤与恢复方式见[在线更新指南](RD_RELEASE_CN.md)。生产请使用自有二开 Release，上面的通用安装脚本用于上游版本。

@@ -1,15 +1,17 @@
+import { reactive } from 'vue'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { restartService } = vi.hoisted(() => ({ restartService: vi.fn() }))
 vi.mock('@/api/admin/system', () => ({
   restartService,
+  getVersion: vi.fn().mockResolvedValue({ version: '0.2.31-rd.1' }),
   performUpdate: vi.fn().mockResolvedValue({ need_restart: true })
 }))
 vi.mock('@/stores', () => ({
   useAuthStore: () => ({ isAdmin: true }),
-  useAppStore: () => ({
-    currentVersion: '0.2.30', latestVersion: '0.2.31', hasUpdate: true, buildType: 'release',
+  useAppStore: () => reactive({
+    currentVersion: '0.2.30-rd.1', latestVersion: '0.2.31-rd.1', releaseChannel: 'rd', releaseFingerprint: 'asset', hasUpdate: true, buildType: 'release',
     fetchVersion: vi.fn(), clearVersionCache: vi.fn()
   })
 }))
@@ -84,25 +86,25 @@ describe('VersionBadge restart', () => {
     expect(reload).toHaveBeenCalledOnce()
   })
 
-  it('allows a rollback to a healthy legacy worker after a stalled probe', async () => {
+  it('requires a new boot ID after a stalled probe', async () => {
     fetchHealth.mockImplementationOnce((_url: string, init: RequestInit) =>
       new Promise((_resolve, reject) => {
         init.signal?.addEventListener('abort', () => reject(new Error('timeout')))
       })
-    ).mockResolvedValueOnce(healthy())
+    ).mockResolvedValueOnce(healthy('new'))
     await restart('old')
     await vi.advanceTimersByTimeAsync(3600)
     expect(fetchHealth).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledOnce()
   })
 
-  it('keeps the fallback reload bounded even if the old worker stays healthy', async () => {
+  it('does not reload if the old worker stays healthy', async () => {
     fetchHealth.mockImplementation(() => healthy('old'))
     await restart('old')
     await vi.advanceTimersByTimeAsync(30000)
     expect(reload).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(10000)
-    expect(reload).toHaveBeenCalledOnce()
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('stops pending probes when the badge is unmounted', async () => {

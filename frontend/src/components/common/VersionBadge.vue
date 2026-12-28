@@ -10,7 +10,7 @@
             ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
         ]"
-        :title="hasUpdate ? t('version.updateAvailable') : t('version.upToDate')"
+        :title="versionSummary"
       >
         <span v-if="currentVersion" class="font-medium">v{{ currentVersion }}</span>
         <span
@@ -31,8 +31,7 @@
         <div
           v-if="dropdownOpen"
           ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
-          :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
+          class="absolute left-0 z-50 mt-2 max-h-[75vh] w-80 max-w-[90vw] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
         >
           <!-- Header with refresh button -->
           <div
@@ -43,10 +42,11 @@
             }}</span>
             <button
               @click="refreshVersion(true)"
-              class="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-dark-200"
-              :disabled="loading"
-              :title="t('version.refresh')"
+              class="inline-flex items-center gap-1 rounded-lg p-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-dark-200"
+              :disabled="loading || updating || rollingBack || restarting"
+              :title="t('version.checkUpdates')"
             >
+              {{ t('version.checkUpdates') }}
               <Icon
                 name="refresh"
                 size="sm"
@@ -89,7 +89,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate"
+                    v-if="!pendingVersion && !hasUpdate && !checkWarning && !blockedReason && currentVersion"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -106,14 +106,23 @@
                   </span>
                 </div>
                 <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-                  {{
-                    hasUpdate
-                      ? t('version.latestVersion') + ': v' + latestVersion
-                      : t('version.upToDate')
-                  }}
+                  {{ versionSummary }}
                 </p>
               </div>
 
+              <div v-if="isRD && releaseInfo?.body && !pendingVersion" class="mb-3 text-xs text-gray-600 dark:text-dark-300">
+                <p class="mb-1 font-medium">{{ t('version.releaseNotes') }}</p>
+                <p class="max-h-28 overflow-y-auto whitespace-pre-wrap break-words">{{ releaseInfo.body.slice(0, 3000) }}</p>
+              </div>
+              <p v-if="checkWarning" role="alert" class="mb-2 break-words text-xs text-amber-700 dark:text-amber-400">
+                {{ checkWarning }}
+              </p>
+              <p v-if="updating && updateMessage" class="mb-2 text-xs text-gray-500 dark:text-dark-400">
+                {{ updateMessage }}
+              </p>
+              <p v-if="!pendingVersion && blockedReason && blockedReason !== checkWarning" class="mb-2 break-words text-xs text-amber-700 dark:text-amber-400">
+                {{ blockedReason }}
+              </p>
               <!-- Priority 1: Update error (must check before hasUpdate) -->
               <div v-if="updateError" class="space-y-2">
                 <div
@@ -133,7 +142,7 @@
                     <p class="text-sm font-medium text-red-700 dark:text-red-300">
                       {{ t('version.updateFailed') }}
                     </p>
-                    <p class="truncate text-xs text-red-600/70 dark:text-red-400/70">
+                    <p class="break-words text-xs text-red-600/70 dark:text-red-400/70">
                       {{ updateError }}
                     </p>
                   </div>
@@ -141,16 +150,16 @@
 
                 <!-- Retry button -->
                 <button
-                  @click="handleUpdate"
-                  :disabled="updating"
+                  @click="refreshVersion(true)"
+                  :disabled="updating || rollingBack"
                   class="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {{ t('version.retry') }}
+                  {{ t('version.checkUpdates') }}
                 </button>
               </div>
 
               <!-- Priority 2: Update success - need restart -->
-              <div v-else-if="updateSuccess && needRestart" class="space-y-2">
+              <div v-else-if="pendingVersion" class="space-y-2">
                 <div
                   class="flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-800/50 dark:bg-green-900/20"
                 >
@@ -169,22 +178,21 @@
                   </div>
                   <div class="min-w-0 flex-1">
                     <p class="text-sm font-medium text-green-700 dark:text-green-300">
-                      {{
-                        successKind === 'rollback'
-                          ? t('version.rollbackComplete')
-                          : t('version.updateComplete')
-                      }}
+                      {{ t('version.installed') }}
                     </p>
                     <p class="text-xs text-green-600/70 dark:text-green-400/70">
                       {{ t('version.restartRequired') }}
                     </p>
+                    <p v-if="updateMessage" class="text-xs text-green-600/70 dark:text-green-400/70">
+                      {{ updateMessage }}
+                    </p>
                   </div>
                 </div>
 
-                <!-- Restart button with countdown -->
+                <!-- Restart button -->
                 <button
                   @click="handleRestart"
-                  :disabled="restarting"
+                  :disabled="restarting || rollingBack"
                   class="flex w-full items-center justify-center gap-2 rounded-lg bg-green-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg
@@ -223,104 +231,17 @@
                   </svg>
                   <template v-if="restarting">
                     <span>{{ t('version.restarting') }}</span>
-                    <span v-if="restartCountdown > 0" class="tabular-nums"
-                      >({{ restartCountdown }}s)</span
-                    >
                   </template>
                   <span v-else>{{ t('version.restartNow') }}</span>
                 </button>
               </div>
 
-              <!-- Priority 3: Update available for source build - show git pull hint -->
-              <div v-else-if="hasUpdate && !isReleaseBuild" class="space-y-2">
-                <a
-                  v-if="releaseInfo?.html_url && releaseInfo.html_url !== '#'"
-                  :href="releaseInfo.html_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="group flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 transition-colors hover:bg-amber-100 dark:border-amber-800/50 dark:bg-amber-900/20 dark:hover:bg-amber-900/30"
-                >
-                  <div
-                    class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/50"
-                  >
-                    <Icon
-                      name="download"
-                      size="sm"
-                      :stroke-width="2"
-                      class="text-amber-600 dark:text-amber-400"
-                    />
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-amber-700 dark:text-amber-300">
-                      {{ t('version.updateAvailable') }}
-                    </p>
-                    <p class="text-xs text-amber-600/70 dark:text-amber-400/70">
-                      v{{ latestVersion }}
-                    </p>
-                  </div>
-                  <svg
-                    class="h-4 w-4 text-amber-500 transition-transform group-hover:translate-x-0.5 dark:text-amber-400"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                  </svg>
-                </a>
-                <!-- Source build hint -->
-                <div
-                  class="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 dark:border-blue-800/50 dark:bg-blue-900/20"
-                >
-                  <svg
-                    class="h-3.5 w-3.5 flex-shrink-0 text-blue-500 dark:text-blue-400"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  <p class="text-xs text-blue-600 dark:text-blue-400">
-                    {{ t('version.sourceModeHint') }}
-                  </p>
-                </div>
-              </div>
-
-              <!-- Priority 4: Update available for release build - show update button -->
-              <div v-else-if="hasUpdate && isReleaseBuild" class="space-y-2">
-                <!-- Update info card -->
-                <div
-                  class="flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800/50 dark:bg-amber-900/20"
-                >
-                <div
-                  class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/50"
-                >
-                  <Icon
-                    name="download"
-                    size="sm"
-                    :stroke-width="2"
-                    class="text-amber-600 dark:text-amber-400"
-                  />
-                </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-amber-700 dark:text-amber-300">
-                      {{ t('version.updateAvailable') }}
-                    </p>
-                    <p class="text-xs text-amber-600/70 dark:text-amber-400/70">
-                      v{{ latestVersion }}
-                    </p>
-                  </div>
-                </div>
-
+              <!-- Both source and release builds use the server preflight. -->
+              <div v-else-if="canInstall && hasUpdate" class="space-y-2">
                 <!-- Update button -->
                 <button
                   @click="handleUpdate"
-                  :disabled="updating"
+                  :disabled="updating || !canDeployUpdate"
                   class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg v-if="updating" class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -341,39 +262,15 @@
                   <Icon v-else name="download" size="sm" :stroke-width="2" />
                   {{ updating ? t('version.updating') : t('version.updateNow') }}
                 </button>
-
-                <!-- View release link -->
-                <a
-                  v-if="releaseInfo?.html_url && releaseInfo.html_url !== '#'"
-                  :href="releaseInfo.html_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="flex items-center justify-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-200"
-                >
-                  {{ t('version.viewChangelog') }}
-                  <Icon name="externalLink" size="xs" :stroke-width="2" />
-                </a>
               </div>
 
-              <!-- Priority 5: Up to date - GitHub link + version rollback -->
-              <div v-else class="space-y-2">
-                <a
-                  v-if="releaseInfo?.html_url && releaseInfo.html_url !== '#'"
-                  :href="releaseInfo.html_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="flex items-center justify-center gap-2 py-2 text-sm text-gray-500 transition-colors hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-200"
-                >
-                  <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
-                    <path
-                      fill-rule="evenodd"
-                      clip-rule="evenodd"
-                      d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.464-1.11-1.464-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z"
-                    />
-                  </svg>
-                  {{ t('version.viewRelease') }}
-                </a>
-
+              <div v-if="isReleaseBuild && appStore.backupAvailable && !updating" class="mt-2">
+                <button class="w-full py-2 text-xs text-amber-700 disabled:opacity-50 dark:text-amber-400"
+                  :disabled="rollingBack || restarting" @click="restoreBackup">
+                  {{ t('version.restoreBackup') }}
+                </button>
+              </div>
+              <div v-if="!updateError && !pendingVersion && !updating && canInstall" class="space-y-2">
                 <!-- Version rollback entry -->
                 <div class="border-t border-gray-100 pt-2 dark:border-dark-700">
                   <button
@@ -395,32 +292,9 @@
 
                   <transition name="rollback">
                     <div v-if="rollbackPanelOpen" class="mt-2 space-y-2">
-                      <!-- Source build: online rollback unavailable, use git instead -->
-                      <div
-                        v-if="!isReleaseBuild"
-                        class="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 dark:border-blue-800/50 dark:bg-blue-900/20"
-                      >
-                        <svg
-                          class="h-3.5 w-3.5 flex-shrink-0 text-blue-500 dark:text-blue-400"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          stroke-width="2"
-                        >
-                          <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                          />
-                        </svg>
-                        <p class="min-w-0 flex-1 text-xs leading-4 text-blue-600 dark:text-blue-400">
-                          {{ t('version.rollbackSourceHint') }}
-                        </p>
-                      </div>
-
                       <!-- Loading versions -->
                       <div
-                        v-else-if="rollbackVersionsLoading"
+                        v-if="rollbackVersionsLoading"
                         class="flex items-center justify-center py-4"
                       >
                         <svg
@@ -514,56 +388,9 @@
                           </span>
                         </button>
 
-                        <!-- Selected version: manual command (per deploy method) + confirm -->
+                        <!-- Confirm the selected rollback version -->
                         <transition name="rollback">
                           <div v-if="selectedRollbackVersion" class="space-y-2">
-                            <p class="px-0.5 text-[11px] text-gray-400 dark:text-dark-500">
-                              {{ t('version.manualRollbackCommand') }}
-                            </p>
-
-                            <!-- Terminal-style block with deploy-method tabs -->
-                            <div
-                              class="overflow-hidden rounded-lg border border-gray-200 dark:border-dark-600"
-                            >
-                              <div
-                                class="flex items-center justify-between border-b border-gray-200 bg-gray-100 px-2 py-1.5 dark:border-dark-600 dark:bg-dark-700"
-                              >
-                                <div
-                                  class="flex items-center gap-0.5 rounded-md bg-gray-200/70 p-0.5 dark:bg-dark-600/70"
-                                >
-                                  <button
-                                    v-for="tab in manualTabs"
-                                    :key="tab.key"
-                                    @click="manualTab = tab.key"
-                                    class="rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
-                                    :class="
-                                      manualTab === tab.key
-                                        ? 'bg-white text-gray-700 shadow-sm dark:bg-dark-800 dark:text-dark-100'
-                                        : 'text-gray-400 hover:text-gray-600 dark:text-dark-400 dark:hover:text-dark-200'
-                                    "
-                                  >
-                                    {{ tab.label }}
-                                  </button>
-                                </div>
-                                <button
-                                  @click="copyToClipboard(activeManualCommand)"
-                                  class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600 dark:text-dark-400 dark:hover:bg-dark-600 dark:hover:text-dark-200"
-                                >
-                                  <Icon
-                                    :name="copied ? 'check' : 'copy'"
-                                    size="xs"
-                                    :stroke-width="2"
-                                    :class="copied ? 'text-green-500' : ''"
-                                  />
-                                  {{ copied ? t('version.copied') : t('version.copyCommand') }}
-                                </button>
-                              </div>
-                              <code
-                                class="block select-all whitespace-pre-wrap break-all bg-gray-50 p-2.5 font-mono text-[10px] leading-relaxed text-gray-600 dark:bg-dark-900 dark:text-dark-300"
-                                >{{ activeManualCommand }}</code
-                              >
-                            </div>
-
                             <p
                               class="flex items-start gap-1.5 px-0.5 text-[11px] leading-4 text-amber-600 dark:text-amber-400"
                             >
@@ -573,7 +400,7 @@
                                 :stroke-width="2"
                                 class="mt-px flex-shrink-0"
                               />
-                              {{ t('version.rollbackWarning') }}
+                              {{ t('version.rdRollbackWarning') }}
                             </p>
 
                             <p
@@ -643,20 +470,14 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import { buildGatewayUrl } from '@/api/url'
 import {
+  getVersion,
   performUpdate,
-  getUpdateStatus,
   restartService,
   getRollbackVersions,
   rollback as rollbackAPI,
   type RollbackVersionInfo
 } from '@/api/admin/system'
-import { pollUpdateStatus } from '@/utils/updatePolling'
-import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
-
-const GITHUB_REPO = 'Wei-Shaw/sub2api'
-// Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
-const DOCKER_IMAGE = 'weishaw/sub2api'
 
 const { t } = useI18n()
 
@@ -676,19 +497,26 @@ const dropdownRef = ref<HTMLElement | null>(null)
 const loading = computed(() => appStore.versionLoading)
 const currentVersion = computed(() => appStore.currentVersion || props.version || '')
 const latestVersion = computed(() => appStore.latestVersion)
+const targetVersion = computed(() => appStore.targetVersion || latestVersion.value)
+const checkWarning = computed(() => appStore.versionWarning)
+const blockedReason = computed(() => appStore.updateBlockedReason)
+const isRD = computed(() => appStore.releaseChannel === 'rd')
+const pendingVersion = computed(() => appStore.pendingVersion || '')
+const versionSummary = computed(() => {
+  if (pendingVersion.value) return t('version.pending') + ' v' + pendingVersion.value
+  if (isRD.value && latestVersion.value) return t('version.latestVersion') + ' v' + latestVersion.value
+  if (checkWarning.value || !currentVersion.value) return t('version.checkIncomplete')
+  if (blockedReason.value) return t('version.checkOnly')
+  return t('version.upToDate')
+})
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
-
 // Update process states (local to this component)
 const updating = ref(false)
 const restarting = ref(false)
-const needRestart = ref(false)
 const updateError = ref('')
-const updateSuccess = ref(false)
-const restartCountdown = ref(0)
-// Distinguishes the success + restart panel between update and rollback flows
-const successKind = ref<'update' | 'rollback'>('update')
+const updateMessage = ref('')
 
 // Rollback states
 const rollbackPanelOpen = ref(false)
@@ -699,40 +527,10 @@ const selectedRollbackVersion = ref('')
 const rollingBack = ref(false)
 const rollbackError = ref('')
 
-const { copied, copyToClipboard } = useClipboard()
-
-// Manual rollback methods differ by deployment: script installs use install.sh,
-// docker deployments pin the image tag instead
-const manualTab = ref<'script' | 'docker'>('script')
-
-const manualTabs = computed(() => [
-  { key: 'script' as const, label: t('version.deployScript') },
-  { key: 'docker' as const, label: t('version.deployDocker') }
-])
-
-const scriptRollbackCommand = computed(() => {
-  if (!selectedRollbackVersion.value) return ''
-  const tag = `v${selectedRollbackVersion.value}`
-  return `curl -sSL https://raw.githubusercontent.com/${GITHUB_REPO}/${tag}/deploy/install.sh | sudo bash -s -- rollback ${tag}`
-})
-
-const dockerRollbackCommand = computed(() => {
-  if (!selectedRollbackVersion.value) return ''
-  return [
-    `# ${t('version.dockerEditCompose')}`,
-    `image: ${DOCKER_IMAGE}:${selectedRollbackVersion.value}`,
-    '',
-    `# ${t('version.dockerRecreate')}`,
-    'docker compose up -d'
-  ].join('\n')
-})
-
-const activeManualCommand = computed(() =>
-  manualTab.value === 'docker' ? dockerRollbackCommand.value : scriptRollbackCommand.value
-)
-
-// Only show update check for release builds (binary/docker deployment)
-const isReleaseBuild = computed(() => buildType.value === 'release')
+const isReleaseBuild = computed(() => isRD.value && buildType.value === 'release')
+const canInstall = computed(() => isReleaseBuild.value && !blockedReason.value && !pendingVersion.value)
+const canDeployUpdate = computed(() => canInstall.value && hasUpdate.value && !!targetVersion.value &&
+  !!appStore.releaseFingerprint && !checkWarning.value && !rollingBack.value)
 
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
@@ -747,38 +545,30 @@ async function refreshVersion(force = true) {
 
   // Reset update states when refreshing
   updateError.value = ''
-  updateSuccess.value = false
-  needRestart.value = false
+  updateMessage.value = ''
   resetRollbackState()
 
   await appStore.fetchVersion(force)
 }
 
 async function handleUpdate() {
-  if (updating.value) return
+  if (updating.value || !canDeployUpdate.value) return
 
   updating.value = true
   updateError.value = ''
-  updateSuccess.value = false
+  updateMessage.value = t('version.updateStarting')
 
   try {
-    const accepted = await performUpdate()
-    const result = accepted.operation_id
-      ? await pollUpdateStatus(accepted.operation_id, { getStatus: getUpdateStatus })
-      : accepted
-
-    if (result.status === 'failed') {
-      throw new Error(result.message || t('version.updateFailed'))
-    }
-
-    successKind.value = 'update'
-    updateSuccess.value = true
-    needRestart.value = result.need_restart || false
-    // Clear version cache to reflect update completed
-    appStore.clearVersionCache()
-    if (accepted.operation_id) {
+    const result = await performUpdate(targetVersion.value, appStore.releaseFingerprint)
+    if (result.already_up_to_date) {
       await appStore.fetchVersion(true)
+      updateMessage.value = ''
+      return
     }
+    if (!result.need_restart || (result.version && result.version !== targetVersion.value)) {
+      throw new Error(t('version.versionMismatch'))
+    }
+    markInstalled(targetVersion.value)
   } catch (error: unknown) {
     const err = error as { response?: { data?: { message?: string } }; message?: string }
     updateError.value = err.response?.data?.message || err.message || t('version.updateFailed')
@@ -793,16 +583,14 @@ function resetRollbackState() {
   rollbackVersionsError.value = ''
   selectedRollbackVersion.value = ''
   rollbackError.value = ''
-  manualTab.value = 'script'
 }
 
 async function toggleRollbackPanel() {
   if (!isAdmin.value) return
   rollbackPanelOpen.value = !rollbackPanelOpen.value
-  // Source builds only show a hint, no version list to fetch
   if (
     rollbackPanelOpen.value &&
-    isReleaseBuild.value &&
+    canInstall.value &&
     rollbackVersions.value.length === 0 &&
     !rollbackVersionsLoading.value
   ) {
@@ -839,21 +627,45 @@ function formatPublishedAt(publishedAt: string): string {
   return date.toLocaleDateString()
 }
 
+function markInstalled(version: string) {
+  appStore.pendingVersion = version
+  appStore.hasUpdate = false
+  appStore.backupAvailable = true
+  updateMessage.value = ''
+}
+
+async function restoreBackup() {
+  if (!isAdmin.value || !isReleaseBuild.value || !appStore.backupAvailable || rollingBack.value || restarting.value || updating.value || !window.confirm(t('version.restoreConfirm'))) return
+  rollingBack.value = true
+  updateError.value = ''
+  try {
+    const result = await rollbackAPI()
+    resetRollbackState()
+    appStore.backupAvailable = false
+    appStore.pendingVersion = result.version || ''
+    updateMessage.value = ''
+    if (!result.need_restart) {
+      appStore.showSuccess(t('version.restored'))
+      await appStore.fetchVersion(true)
+    }
+  } catch (error) {
+    updateError.value = (error as Error).message || t('version.rollbackFailed')
+  } finally {
+    rollingBack.value = false
+  }
+}
+
 async function handleRollback() {
   if (!isAdmin.value) return
-  if (rollingBack.value || !selectedRollbackVersion.value) return
+  if (!canInstall.value || rollingBack.value || updating.value || !selectedRollbackVersion.value) return
 
   rollingBack.value = true
   rollbackError.value = ''
 
   try {
     const result = await rollbackAPI(selectedRollbackVersion.value)
-    successKind.value = 'rollback'
-    updateSuccess.value = true
-    needRestart.value = result.need_restart
     rollbackPanelOpen.value = false
-    // Clear version cache so the next check reflects the rolled-back version
-    appStore.clearVersionCache()
+    markInstalled(result.version || selectedRollbackVersion.value)
   } catch (error: unknown) {
     const err = error as { response?: { data?: { message?: string } }; message?: string }
     rollbackError.value = err.response?.data?.message || err.message || t('version.rollbackFailed')
@@ -865,10 +677,11 @@ async function handleRollback() {
 let stopRestartPolling: (() => void) | undefined
 
 async function handleRestart() {
-  if (restarting.value) return
+  if (restarting.value || rollingBack.value) return
+  const expected = pendingVersion.value
+  if (!isReleaseBuild.value || !expected) return
 
   restarting.value = true
-  restartCountdown.value = 8
   let previousBootId: string | undefined
 
   try {
@@ -883,28 +696,25 @@ async function handleRestart() {
   if (!restarting.value) return
 
   // The retiring worker can still serve /health during a rolling restart.
-  // Older servers have no boot ID, so keep their initial 8 second delay.
-  const initialDelay = previousBootId ? 600 : 8000
-  const interval = previousBootId ? 500 : 1000
+  const initialDelay = 600
+  const interval = 500
   const healthUrl = buildGatewayUrl('/health')
-  const countdown = setInterval(() => {
-    restartCountdown.value = Math.max(previousBootId ? 1 : 0, restartCountdown.value - 1)
-  }, 1000)
   let nextProbe: ReturnType<typeof setTimeout>
   let probe: AbortController | undefined
 
   function reload() {
     if (!restarting.value) return
     stopRestartPolling?.()
-    restartCountdown.value = 0
     window.location.reload()
   }
 
-  // Preserve the fallback reload even when a reverse proxy stalls a probe.
-  const deadline = setTimeout(reload, initialDelay + (previousBootId ? 30000 : 10000))
+  // A timeout never proves the target worker is serving.
+  const deadline = setTimeout(() => {
+    stopRestartPolling?.()
+    updateError.value = t('version.restartUnconfirmed')
+  }, initialDelay + 30000)
   stopRestartPolling = () => {
     restarting.value = false
-    clearInterval(countdown)
     clearTimeout(nextProbe)
     clearTimeout(deadline)
     probe?.abort()
@@ -918,12 +728,12 @@ async function handleRestart() {
     try {
       const response = await fetch(healthUrl, { cache: 'no-store', signal: controller.signal })
       const bootId = response.headers.get('x-sub2api-boot-id')
-      // A rollback may restore a server without the header. Require a real
-      // health response so a proxy's HTML fallback cannot signal readiness.
+      // A proxy fallback or the draining worker cannot prove a successful restart.
       if (
         response.ok &&
-        (!previousBootId || bootId !== previousBootId) &&
-        (await response.json())?.status === 'ok'
+        (!previousBootId || (!!bootId && bootId !== previousBootId)) &&
+        (await response.json())?.status === 'ok' &&
+        (await getVersion()).version === expected
       ) {
         reload()
         return

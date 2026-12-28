@@ -14,9 +14,8 @@
 
 ### v0.2.32-rd.1
 
-- 同步上游 Sub2API 0.2.32，保留 Recurdream 本地业务功能与 Docker 蓝绿部署定制。
-- 合入上游 Unix 进程级 Supervisor、Socket FD 继承与优雅停机/热重载能力；该能力仅用于 systemd 进程部署，不替代 Docker 蓝绿模式。
-
+- 同步上游 Sub2API `v0.2.32`，保留 Recurdream 本地业务功能。
+- 生产采用 systemd，沿用上游 Supervisor、Socket FD 继承与优雅停机、平滑重载机制。
 
 这里记录递归梦境API同步上游和本地定制的主要发布节点，方便在 GitHub 主页直接查看版本变化。
 
@@ -28,14 +27,14 @@
 
 ### v0.2.29-rd.1
 
-- 同步上游 Sub2API `v0.2.29`，保留 Recurdream 的利润分析、分组利润准入、上游成本探测、TTFT 调度与诊断、红包、返佣、提现及蓝绿部署定制。
+- 同步上游 Sub2API `v0.2.29`，保留 Recurdream 的利润分析、分组利润准入、上游成本探测、TTFT 调度与诊断、红包、返佣、提现。
 - 新增 GPT-6.3 Astra 模型、定价与推理强度策略支持，修复模型映射和透传场景下模型冷却未生效的问题。
 - OpenAI API Key 自定义中转可选择按出站 Fast / Ultrafast 档位计费，默认关闭。OAuth 自动使用重置卡可分别选择 5 小时和 7 天触发窗口，默认同时开启。
 - Go 工具链及预构建镜像更新至 `1.27.5`，`golang.org/x/net` 更新至 `v0.64.0`。
 
 ### v0.2.28-rd.1
 
-- 同步上游 Sub2API `v0.2.28`，保留利润分析独立模块及当天/近7天/近一个月/自定义时间联动、分组利润准入控制、上游成本探测、TTFT 优化与诊断、账号风控、红包/返佣/提现、品牌页面和蓝绿部署定制。
+- 同步上游 Sub2API `v0.2.28`，保留利润分析独立模块及当天/近7天/近一个月/自定义时间联动、分组利润准入控制、上游成本探测、TTFT 优化与诊断、账号风控、红包/返佣/提现、品牌页面。
 - 合入跨平台账号池调度、Ollama Cloud 独立平台、Codex zstd 请求压缩、上游 JSON gzip 压缩、Gemini Responses 多轮会话和搜索兼容、GPT Image 统一生图输入等更新。
 - 合并调度上下文时同时保留上游平台拒绝后的候选过滤与本地流式调度标记；适配新的管理服务依赖和 Chat Completions 流扫描参数；用量表同时保留本地 TTFT 诊断与上游浮层定位修复。
 - 安全依赖更新：`vue-i18n` / `@intlify/message-compiler` 升级至 `11.4.25`，DOMPurify 升级至 `3.5.x`；依赖锁定文件与清单保持一致。
@@ -43,19 +42,19 @@
 
 ### v0.2.23
 
-- 同步上游 Sub2API `v0.2.23`（`v0.2.20` → `v0.2.23`，524 个文件、+32586/−2574，301 个提交），完整保留 Recurdream 本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、账号风控、OpenCode Go / Ollama Cloud 用量查询、中文品牌页面、备份脚本、Docker Compose blue/green 热部署与主机侧更新代理。
+- 同步上游 Sub2API `v0.2.23`（`v0.2.20` → `v0.2.23`，524 个文件、+32586/−2574，301 个提交），完整保留 Recurdream 本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、账号风控、OpenCode Go / Ollama Cloud 用量查询、中文品牌页面、备份脚本。
 - 新增 GPT-6.2 Sol / Astra 模型：上下文超过 272K 按长上下文计费，Fast 档 2 倍价，Ultra Fast 档在 2027-03-01 00:00（太平洋时间）前为 3 倍促销价、之后自动切 6 倍；Ultra Fast 按订阅套餐放行（Pro 200 只开放 Sol，Pro 500 开放 Sol 和 Astra），渠道定价新增「Ultra Fast 倍率」覆盖项。
 - OpenAI 流式链路重做超时与重试：首次输出前空闲超时改为切换账号重试（最多切换 1 次，避免单个卡住的请求把超时惩罚扩散到整个账号池）；流式空闲计时改为每收到上游数据就重置，长流不再被误判超时；原生 Chat Completions 流式透传减少 flush 次数；DeepSeek / Ollama Cloud 的 reasoning 占位与回填改为一次改写请求体。
 - 计费修复：Anthropic ↔ OpenAI Responses / Chat Completions 互转不再丢失缓存写入 TTL（5m/1h）明细；缓存写入明细之和小于总量时，差额按 5m 价格补计；OpenAI 网关走 Anthropic 原生路径时 1h 缓存写入按 1h 价格计费；流式过程中只更新缓存字段时 prompt 总量与缓存写入总量不再被覆盖或算错。
 - `usage_logs` 新增 `cache_creation_30m_tokens`、`cache_creation_12h_tokens` 两列。本地插入列清单同步从 62 列扩到 68 列，并同步 `usageLogInsertArgTypes`、`usageLogSelectColumns`、`scanUsageLog` 与三处单测的偏移断言（`native_compaction_v2` 由倒数第 6 变倒数第 8，`upstream_request_id` 由倒数第 8 变倒数第 10）。
-- Go 工具链对齐 `1.27.4`：`backend/Dockerfile`、`deploy/Dockerfile`、`Dockerfile.prebuilt` 一并升级；本地 Go 1.26.5 与 Docker（wsl 被安全策略拦）均无法编译，本次编译回归走 GitHub Actions。
+- Go 工具链对齐 `1.27.4`：`backend/Dockerfile`、`deploy/Dockerfile` 一并升级；本地 Go 1.26.5 与 Docker（wsl 被安全策略拦）均无法编译，本次编译回归走 GitHub Actions。
 - OpenAI WS 首 token 判定合并双方实现：采用上游新增的 `options.IsFirstTokenEvent` 钩子（按 TTFT 模式分流、排除 `codex.*` 事件），并在 `startsFirstToken` 内保留本地「reasoning / function_call 等真实内容语义事件也计入首 token」的逻辑。
 - 大 payload 预检的零分配护栏改为上游的子进程隔离方案（`testing.AllocsPerRun` 在独立子进程中测量，规避并行测试的进程级分配干扰），本地 benchmark 仍保留用于随时回归。
 - 升级方式调整：本次改用真正的双亲 merge commit（父 = 本地 `main` + 上游 `v0.2.23`），把上游正式并入历史，后续合并可用正确的 merge-base，不再依赖人工 diff 合成。
 
 ### v0.2.20
 
-- 同步上游 Sub2API `v0.2.20`（`v0.2.19` → `v0.2.20`，459 个文件、+29482/−1457），完整保留 Recurdream 本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、OpenCode Go / Ollama Cloud 用量查询、中文品牌页面、备份脚本、Docker Compose blue/green 热部署与主机侧更新代理。
+- 同步上游 Sub2API `v0.2.20`（`v0.2.19` → `v0.2.20`，459 个文件、+29482/−1457），完整保留 Recurdream 本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、OpenCode Go / Ollama Cloud 用量查询、中文品牌页面、备份脚本。
 - 新增基于 OAuth 的管理 MCP 接口及前端授权确认/连接管理页面，需显式配置 `MCP_PUBLIC_URL` 才会启用（默认关闭）。
 - 管理员密钥补全细粒度权限项与中英文展示，新增需输入确认文字才能开启的「全权兼容模式」。
 - 注册邮箱精确黑名单：支持批量粘贴（上限 20000 条），按收件箱身份匹配 Gmail 点号/`+` 后缀变体，保存时可批量禁用命中的已注册用户。
@@ -69,7 +68,7 @@
 
 ### v0.2.19
 
-- 同步上游 Sub2API `v0.2.19`（`v0.2.15` → `v0.2.19`，共 157 个提交），完整保留 Recurdream 的本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、中文品牌页面、备份脚本、Docker Compose blue/green 热部署以及主机侧更新代理。
+- 同步上游 Sub2API `v0.2.19`（`v0.2.15` → `v0.2.19`，共 157 个提交），完整保留 Recurdream 的本地定制：红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI 首字（TTFT）优化、中文品牌页面、备份脚本。
 - 新增 GPT-6.1 Terra、Claude Haiku 5.5、Gemini 4 Argon 等模型与计费支持，补齐上游模型目录与价格，Gemini 默认模型列表移除已停用的 2.x 系列。
 - 支持显式上下文缓存（AI Studio / Vertex / 自建网关上游），内置官方缓存存储价并按 Pro / Flash 系列兜底；池模式下按配置的同账号重试次数（`gateway.max_same_account_retries_gemini`）重试。
 - Vertex 账号支持配额上限、API Key 认证与上游模型列表同步；兼容 AI Studio `AQ.` 格式密钥。
@@ -80,7 +79,7 @@
 
 ### v0.2.15
 
-- 同步上游 Sub2API `v0.2.15`，保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本及 Docker Compose blue/green 热部署能力。
+- 同步上游 Sub2API `v0.2.15`，保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本。
 - 新增 Cline 和 Command Code 平台支持；平台列表、账号表单、模型目录、默认端点、协议分流和上游探测统一改为基于平台清单与 provider profile，减少多协议平台的重复判断。
 - 新增 TypeSafe/SystemOne 兼容网关和账号能力，并补充协议路由基准、模型列表、工具调用、开发者消息、思考签名、拒答转换和 WebSocket 图片用量等兼容测试。
 - 新增充值优惠阶梯：支持赠金模式和折扣模式，可配置优惠比例、支付币种倍率、到账金额和折后实付金额；新增支付订单赠金字段及数据库迁移 `241`，余额返利按实际充值金额计算，不把赠送额度计入返利基数。
@@ -92,14 +91,14 @@
 
 ### v0.2.11
 
-- 同步上游 Sub2API `v0.2.11`，保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本及 Docker Compose blue/green 热部署能力。
+- 同步上游 Sub2API `v0.2.11`，保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本。
 - 上游新增 OpenCode Go 用量查询、Claude 账号重置额度、幂等请求协调、Claude Code CLI 版本同步，以及相关管理端账号用量和额度操作。
 - 上游完善模型广场、账号调度、OpenAI Responses/Claude/Gemini/Codex 兼容、备份归档、渠道监控、批量操作和数据库迁移，并补充对应前后端测试。
 - 修复流式响应、工具调用、图片/视频/搜索计费、账号配额恢复、备份恢复和管理端页面交互等问题；本地红包、返利、首字优化和部署定制继续保留。
 
 ### v0.1.177
 
-- 同步上游 Sub2API `v0.1.177`，将本地版本标记统一更新为 `0.1.177`，并继续保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本及 Docker Compose blue/green 热部署能力。
+- 同步上游 Sub2API `v0.1.177`，将本地版本标记统一更新为 `0.1.177`，并继续保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本。
 - 修复 OpenAI Responses 上游只返回空 `response.completed` 时被错误记录为成功 `0/0` 用量的问题；该场景现在会进入故障转移，并保留上游请求诊断信息。
 - 完善 OpenAI 首字和用量完整性：区分可见输出与终止事件，改进首字超时保护、流式输出暂存、上游首字耗时和语义输出诊断，避免仅有 usage 的终止事件污染 TTFT 统计。
 - 完善 Codex 兼容：统一指纹与客户端元数据，增加 turn state 透传与跨账号切换处理，增强原生 Responses compaction v2、上下文压缩和工具调用兼容。
@@ -111,7 +110,7 @@
 
 ### v0.1.173 - 2026-08-09
 
-- 同步上游 Sub2API `v0.1.173`，完整保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本及 Docker Compose blue/green 热部署能力。
+- 同步上游 Sub2API `v0.1.173`，完整保留 Recurdream 的红包活动、邀请返利与提现、余额明细、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌页面、备份脚本。
 - 完善 Grok/xAI 授权：支持 SSO 登录、refresh token 重新授权及 OAuth 会话跨实例共享；隐藏并禁用邮箱密码登录，避免继续使用上游已经废弃的认证方式。
 - 扩展 Grok 网关能力：新增图片/视频媒体路由、Voice TTS/STT/Realtime、Custom Voices 管理和 `/v1/web_search`；管理端账号测试支持真实媒体上传与结果预览。
 - 完善 Grok 模型和调度：支持可配置的默认文本模型与跨客户端映射、team+model 维度冷却、流式空闲换号、7 天/30 天阈值窗口、命中原因展示，以及 free 档近 24 小时本地用量软门禁。
@@ -137,7 +136,7 @@
 - 修复计费失败导致整条用量记录丢失、同一订阅并发续期覆盖天数、前端访问令牌并发刷新偶发掉登录、OpenAI Messages 临时不可调度错误不切号、WebSocket 租约终止事件丢失以及请求取消后仍读取调度快照等问题。
 - 修复模型广场图片模型展示价与实际结算口径不一致、提示词安全审计遗漏 Responses `output_text`、待建号 OAuth 验证码消费后仍可重复提交等问题；Grok CLI 固定版本升级到 `0.2.114`，Claude OAuth 地址与 Claude Code CLI 保持一致。
 - Recurdream 新增统一余额明细：用户订单页可查看充值/管理员调账、邀请返利转余额和红包奖励，支持类型筛选与分页；管理端用户余额历史同步纳入红包奖励，同时不改变“累计充值”口径。
-- 保留 Recurdream 的红包活动、邀请返利和提现、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌首页、备份脚本及 Docker Compose blue/green 热部署诊断。
+- 保留 Recurdream 的红包活动、邀请返利和提现、分组利润控制、上游倍率探测、OpenAI TTFT 优化、中文品牌首页、备份脚本。
 
 升级注意：如自定义过 CSP，请放行腾讯与阿里云验证码所需域名；升级后原 Turnstile 配置保持不变，切换验证码服务商会自动关闭其它服务商；余额不足退款必须由管理员显式强制确认。
 
@@ -165,7 +164,7 @@
 - 新增返利提现能力：用户可选择微信或支付宝并上传收款码，最低提现金额为 1 元；管理端支持提现记录、付款凭证、已支付/驳回处理，驳回时自动退回返利额度。
 - 收紧返利计账规则：手动充值不再产生邀请返利，邀请绑定、返利入账、转余额和提现回退均保留审计记录，并补充事务一致性和重复处理测试。
 - 优化首页渠道状态摘要：统一处理全部正常、部分正常、性能波动、全部异常和待检测状态，避免首页与监控页面显示不一致。
-- 保留现有 Recurdream 品牌页面、外部工具导航、备份脚本和 Docker Compose blue/green 热部署定制。
+- 保留现有 Recurdream 品牌页面、外部工具导航、备份脚本。
 
 ### v0.1.165 - 2026-07-25
 
@@ -183,7 +182,7 @@
 - 修复 Grok 媒体参考图归一化、媒体资格隔离和调度器缓存资格标记问题。
 - 修复被动携带 `image_gen` namespace 的请求误触发 Responses capability 检查的问题。
 - 为保存 S3 备份配置补充 step-up TOTP 二次验证门控。
-- Recurdream 定制：继续保留外部使用手册、图片工作台、返利/提现、备份和 blue/green 热部署流程。
+- Recurdream 定制：继续保留外部使用手册、图片工作台、返利/提现、备份。
 
 ### v0.1.158 - 2026-07-17
 
@@ -192,7 +191,7 @@
 - 完善 Grok 官方 API、区域端点和自定义上游的配置、转发和故障回退。
 - 优化 Codex 图片桥接、WebSocket 生图状态和模型能力发现。
 - Recurdream 定制：继续保留「使用手册」飞书外部导航和「图片工作台」外部导航。
-- Recurdream 定制：继续保留返利、代理、提现、备份脚本和 Docker Compose blue/green 热部署流程。
+- Recurdream 定制：继续保留返利、代理、提现、备份脚本。
 
 ### v0.1.156 - 2026-07-15
 
@@ -202,7 +201,7 @@
 - 优化调度器缓存重建、请求失败切换、SSE 输出与前端数据列表缓存。
 - Recurdream 定制：侧边栏「使用手册」继续作为飞书文档外部导航。
 - Recurdream 定制：侧边栏「图片工作台」继续作为外部导航，跳转到 `https://image.recurdream.com`。
-- Recurdream 定制：保留代理/返利/提现接口、服务器备份脚本与 Docker Compose blue/green 热部署流程。
+- Recurdream 定制：保留代理/返利/提现接口、服务器备份脚本。
 
 ### v0.1.151 - 2026-07-10
 
@@ -276,7 +275,7 @@
 - 「图片工作台」：侧边栏外部导航，跳转到 `https://image.recurdream.com`。
 - 代理/返利/提现：保留运营账号和提现处理所需的服务端与前端类型定制。
 - 备份脚本：保留服务器每日/每周备份与本地拉取备份脚本。
-- 热部署：保留 Docker Compose blue/green 热部署流程。
+- 生产更新使用自有 GitHub Release 和 systemd。
 
 ## 项目定位
 
@@ -300,11 +299,15 @@
 - 分组权限：按分组控制模型、倍率、RPM、订阅、图片生成权限。
 - 图片/批量图片能力：保留上游批量图片基础能力，同时侧边栏使用 Recurdream 外部图片工作台入口。
 - 后台管理：提供用户、账号、分组、渠道、订单、使用记录、风控等管理页面。
-- 热部署：支持 Docker Compose blue/green 热部署，降低线上更新中断风险。
+- 在线更新支持安装包校验、程序备份、平滑重载与历史回退。
 
 ## 快速部署
 
-推荐使用 Docker Compose 部署。
+生产使用 [Linux systemd 与二开在线更新](deploy/RD_RELEASE_CN.md)。GitHub Actions 合并、测试并打包，自有 Release 发布后由管理员检查更新、立即更新、立即重启。日常升级无需登录服务器。Windows 本机开发见[开发指南](deploy/LOCAL_DEV_WINDOWS.md)。
+
+### 通用 Docker Compose 示例
+
+以下为上游容器配置参考。容器内只允许查看版本。
 
 ```bash
 cd deploy
@@ -333,20 +336,11 @@ SERVER_PORT=8080
 docker compose up -d
 ```
 
-如果使用 blue/green 热部署：
-
-```bash
-cd deploy
-bash hot-deploy.sh --build
-```
-
 如果管理员邮箱或密码使用了自动生成值，可从首次启动日志中查看：
 
 ```bash
 docker compose -f docker-compose.local.yml logs sub2api | grep "Generated admin"
 ```
-
-低内存服务器建议在本地或 CI 构建镜像，再上传到服务器热部署。
 
 ## 常用接口
 

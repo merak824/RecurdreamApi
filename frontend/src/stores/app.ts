@@ -46,6 +46,13 @@ export const useAppStore = defineStore('app', () => {
   const versionLoading = ref<boolean>(false)
   const currentVersion = ref<string>('')
   const latestVersion = ref<string>('')
+  const targetVersion = ref('')
+  const backupAvailable = ref(false)
+  const pendingVersion = ref('')
+  const releaseFingerprint = ref('')
+  const releaseChannel = ref('')
+  const versionWarning = ref('')
+  const updateBlockedReason = ref('')
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
   const releaseInfo = ref<ReleaseInfo | null>(null)
@@ -252,6 +259,13 @@ export const useAppStore = defineStore('app', () => {
       return {
         current_version: currentVersion.value,
         latest_version: latestVersion.value,
+        target_version: targetVersion.value,
+        backup_available: backupAvailable.value,
+        pending_version: pendingVersion.value,
+        release_fingerprint: releaseFingerprint.value,
+        release_channel: releaseChannel.value,
+        warning: versionWarning.value,
+        blocked_reason: updateBlockedReason.value,
         has_update: hasUpdate.value,
         build_type: buildType.value,
         release_info: releaseInfo.value || undefined,
@@ -269,12 +283,21 @@ export const useAppStore = defineStore('app', () => {
       const data = await checkUpdatesAPI(force)
       currentVersion.value = data.current_version
       latestVersion.value = data.latest_version
+      targetVersion.value = data.target_version || data.latest_version
+      backupAvailable.value = data.backup_available || false
+      pendingVersion.value = data.pending_version || ''
+      releaseFingerprint.value = data.release_fingerprint || ''
+      releaseChannel.value = data.release_channel || ''
+      versionWarning.value = data.warning || ''
+      updateBlockedReason.value = data.blocked_reason || ''
       hasUpdate.value = data.has_update
       buildType.value = data.build_type || 'source'
       releaseInfo.value = data.release_info || null
       versionLoaded.value = true
       return data
     } catch (error) {
+      versionWarning.value = i18n.global.t('version.checkIncomplete')
+      versionLoaded.value = false
       console.error('Failed to fetch version:', error)
       return null
     } finally {
@@ -288,6 +311,13 @@ export const useAppStore = defineStore('app', () => {
   function clearVersionCache(): void {
     versionLoaded.value = false
     hasUpdate.value = false
+    targetVersion.value = ''
+    backupAvailable.value = false
+    pendingVersion.value = ''
+    releaseFingerprint.value = ''
+    releaseChannel.value = ''
+    versionWarning.value = ''
+    updateBlockedReason.value = ''
   }
 
   // ==================== Public Settings Management ====================
@@ -470,6 +500,13 @@ export const useAppStore = defineStore('app', () => {
     hasUpdate,
     buildType,
     releaseInfo,
+    targetVersion,
+    backupAvailable,
+    pendingVersion,
+    releaseFingerprint,
+    releaseChannel,
+    versionWarning,
+    updateBlockedReason,
 
     // Computed
     hasActiveToasts,

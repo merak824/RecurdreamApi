@@ -37,23 +37,6 @@ type updateServiceGitHubClientStub struct {
 	recentErr      error
 }
 
-type updateServiceContainerClientStub struct {
-	startedVersion string
-	startResult    *UpdateExecution
-	startErr       error
-	statusResult   *UpdateExecution
-	statusErr      error
-}
-
-func (s *updateServiceContainerClientStub) Start(_ context.Context, version string) (*UpdateExecution, error) {
-	s.startedVersion = version
-	return s.startResult, s.startErr
-}
-
-func (s *updateServiceContainerClientStub) Status(context.Context, string) (*UpdateExecution, error) {
-	return s.statusResult, s.statusErr
-}
-
 func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
 	return s.release, nil
 }
@@ -71,102 +54,49 @@ func (s *updateServiceGitHubClientStub) FetchChecksumFile(context.Context, strin
 }
 
 func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{
-			release: &GitHubRelease{
-				TagName: "v0.1.132",
-				Name:    "v0.1.132",
-			},
-		},
-		"0.1.132",
-		"release",
-	)
-
-	err := svc.PerformUpdate(context.Background())
-
-	require.Error(t, err)
-	require.True(t, errors.Is(err, ErrNoUpdateAvailable))
-	require.ErrorIs(t, err, ErrNoUpdateAvailable)
+	svc, _ := rdTestSetup(t)
+	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrNoUpdateAvailable)
 }
 
-func TestUpdateServiceRejectsContainerizedInPlaceUpdates(t *testing.T) {
-	previousDetector := containerizedRuntimeDetector
-	containerizedRuntimeDetector = func() bool { return true }
-	t.Cleanup(func() { containerizedRuntimeDetector = previousDetector })
-
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{
-			release: &GitHubRelease{TagName: "v0.2.5"},
-		},
-		"0.1.177",
-		"release",
-	)
-
-	err := svc.PerformUpdate(context.Background())
-
-	require.ErrorIs(t, err, ErrContainerUpdateUnsupported)
-	require.Contains(t, err.Error(), "容器化部署")
-}
-
-func TestUpdateServiceStartsContainerUpdateThroughAgent(t *testing.T) {
-	previousDetector := containerizedRuntimeDetector
-	containerizedRuntimeDetector = func() bool { return true }
-	t.Cleanup(func() { containerizedRuntimeDetector = previousDetector })
-	agent := &updateServiceContainerClientStub{
-		startResult: &UpdateExecution{OperationID: "update-1", Version: "0.2.5", Status: "queued"},
+func TestUpdateServiceReadOnlyBuilds(t *testing.T) {
+	for _, mode := range []string{"container", "source", "plain", "unsupported", "other_arch"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, c := rdTestSetup(t)
+			want := ErrUpdateBlocked
+			switch mode {
+			case "container":
+				containerizedRuntimeDetector = func() bool { return true }
+				want = ErrContainerUpdateUnsupported
+			case "source":
+				svc.buildType = "source"
+			case "plain":
+				svc.currentVersion = "0.2.32"
+			case "other_arch":
+				svc.rd.arch = "386"
+			case "unsupported":
+				svc.rd.path = ""
+			}
+			ctx := context.Background()
+			c.recentReleases = []*GitHubRelease{{TagName: "v9.9.9"}, rdTestRelease("0.2.33-rd.1", 1)}
+			if mode == "other_arch" {
+				c.recentReleases[1].Assets[0].Name = rdArchiveName("0.2.33-rd.1", "386")
+			}
+			info, err := svc.CheckUpdate(ctx, true)
+			require.NoError(t, err)
+			require.Equal(t, RDReleaseRepo, c.repo)
+			if mode == "other_arch" {
+				require.Empty(t, info.LatestVersion)
+			} else {
+				require.Equal(t, "0.2.33-rd.1", info.LatestVersion)
+			}
+			require.NotEmpty(t, info.BlockedReason)
+			require.ErrorIs(t, svc.PerformUpdate(WithUpdateExpectation(ctx, info.TargetVersion, info.ReleaseFingerprint)), want)
+			require.ErrorIs(t, svc.Rollback(), want)
+			require.ErrorIs(t, svc.RollbackToVersion(ctx, "0.2.30-rd.1"), want)
+			_, err = svc.ListRollbackVersions(ctx)
+			require.ErrorIs(t, err, want)
+		})
 	}
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.5"}},
-		"0.1.177",
-		"release",
-	)
-	svc.containerUpdateClient = agent
-
-	execution, err := svc.StartUpdate(context.Background())
-
-	require.NoError(t, err)
-	require.Equal(t, "0.2.5", agent.startedVersion)
-	require.Equal(t, "update-1", execution.OperationID)
-	require.False(t, execution.NeedRestart)
-}
-
-func TestUpdateServiceReturnsAgentUnavailableInContainer(t *testing.T) {
-	previousDetector := containerizedRuntimeDetector
-	containerizedRuntimeDetector = func() bool { return true }
-	t.Cleanup(func() { containerizedRuntimeDetector = previousDetector })
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.5"}},
-		"0.1.177",
-		"release",
-	)
-
-	_, err := svc.StartUpdate(context.Background())
-
-	require.ErrorIs(t, err, ErrContainerUpdateAgentUnavailable)
-}
-
-func TestUpdateServiceProxiesContainerUpdateStatus(t *testing.T) {
-	previousDetector := containerizedRuntimeDetector
-	containerizedRuntimeDetector = func() bool { return true }
-	t.Cleanup(func() { containerizedRuntimeDetector = previousDetector })
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{},
-		"0.1.177",
-		"release",
-	)
-	svc.containerUpdateClient = &updateServiceContainerClientStub{
-		statusResult: &UpdateExecution{OperationID: "update-1", Version: "0.2.5", Status: "succeeded"},
-	}
-
-	execution, err := svc.GetUpdateStatus(context.Background(), "update-1")
-
-	require.NoError(t, err)
-	require.Equal(t, "succeeded", execution.Status)
 }
 
 func TestUpdateServiceExtractBinarySupportsWindowsZip(t *testing.T) {
@@ -189,121 +119,4 @@ func TestUpdateServiceExtractBinarySupportsWindowsZip(t *testing.T) {
 	contents, err := os.ReadFile(destPath)
 	require.NoError(t, err)
 	require.Equal(t, "windows-binary", string(contents))
-}
-
-func newRollbackTestService(current string, releases []*GitHubRelease) *UpdateService {
-	return NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{recentReleases: releases},
-		current,
-		"release",
-	)
-}
-
-func TestUpdateServiceListRollbackVersionsFiltersAndCaps(t *testing.T) {
-	releases := []*GitHubRelease{
-		{TagName: "v0.1.148", PublishedAt: "2026-07-09T00:00:00Z"},                       // newer than current: excluded
-		{TagName: "v0.1.147", PublishedAt: "2026-07-08T00:00:00Z"},                       // current: excluded
-		{TagName: "v0.1.146-rc1", PublishedAt: "2026-07-07T12:00:00Z", Prerelease: true}, // prerelease: excluded
-		{TagName: "v0.1.146", PublishedAt: "2026-07-07T00:00:00Z"},
-		{TagName: "v0.1.145", PublishedAt: "2026-07-06T00:00:00Z", Draft: true}, // draft: excluded
-		{TagName: "v0.1.144", PublishedAt: "2026-07-05T00:00:00Z"},
-		{TagName: "v0.1.144", PublishedAt: "2026-07-05T00:00:00Z"}, // duplicate: excluded
-		{TagName: "v0.1.143", PublishedAt: "2026-07-04T00:00:00Z"},
-		{TagName: "v0.1.142", PublishedAt: "2026-07-03T00:00:00Z"}, // beyond cap of 3: excluded
-	}
-	svc := newRollbackTestService("0.1.147", releases)
-
-	versions, err := svc.ListRollbackVersions(context.Background())
-
-	require.NoError(t, err)
-	require.Len(t, versions, 3)
-	require.Equal(t, "0.1.146", versions[0].Version)
-	require.Equal(t, "0.1.144", versions[1].Version)
-	require.Equal(t, "0.1.143", versions[2].Version)
-}
-
-func TestUpdateServiceListRollbackVersionsSortsUnorderedInput(t *testing.T) {
-	releases := []*GitHubRelease{
-		{TagName: "v0.1.144"},
-		{TagName: "v0.1.146"},
-		{TagName: "v0.1.145"},
-	}
-	svc := newRollbackTestService("0.1.147", releases)
-
-	versions, err := svc.ListRollbackVersions(context.Background())
-
-	require.NoError(t, err)
-	require.Len(t, versions, 3)
-	require.Equal(t, "0.1.146", versions[0].Version)
-	require.Equal(t, "0.1.145", versions[1].Version)
-	require.Equal(t, "0.1.144", versions[2].Version)
-}
-
-func TestUpdateServiceListRollbackVersionsEmptyWhenNoneOlder(t *testing.T) {
-	releases := []*GitHubRelease{
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.148"},
-	}
-	svc := newRollbackTestService("0.1.147", releases)
-
-	versions, err := svc.ListRollbackVersions(context.Background())
-
-	require.NoError(t, err)
-	require.Empty(t, versions)
-}
-
-func TestUpdateServiceListRollbackVersionsPropagatesFetchError(t *testing.T) {
-	svc := NewUpdateService(
-		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{recentErr: errors.New("github unavailable")},
-		"0.1.147",
-		"release",
-	)
-
-	_, err := svc.ListRollbackVersions(context.Background())
-
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "github unavailable")
-}
-
-func TestUpdateServiceRollbackToVersionRejectsDisallowedTargets(t *testing.T) {
-	releases := []*GitHubRelease{
-		{TagName: "v0.1.148"},
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.146"},
-		{TagName: "v0.1.145"},
-		{TagName: "v0.1.144"},
-		{TagName: "v0.1.143"},
-		{TagName: "v0.1.142"},
-	}
-	svc := newRollbackTestService("0.1.147", releases)
-
-	for _, target := range []string{
-		"",         // empty
-		"0.1.147",  // current version
-		"v0.1.147", // current version with prefix
-		"0.1.148",  // newer than current
-		"0.1.142",  // older than the 3 most recent
-		"9.9.9",    // nonexistent
-	} {
-		err := svc.RollbackToVersion(context.Background(), target)
-		require.ErrorIs(t, err, ErrRollbackVersionNotAllowed, "target %q should be rejected", target)
-	}
-}
-
-func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
-	// No platform asset in the release: the target passes the allowlist check
-	// and fails later at asset lookup, proving the version itself was accepted.
-	releases := []*GitHubRelease{
-		{TagName: "v0.1.147"},
-		{TagName: "v0.1.146"},
-	}
-	svc := newRollbackTestService("0.1.147", releases)
-
-	err := svc.RollbackToVersion(context.Background(), "v0.1.146")
-
-	require.Error(t, err)
-	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
-	require.Contains(t, err.Error(), "no compatible release found")
 }

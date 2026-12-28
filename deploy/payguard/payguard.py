@@ -67,10 +67,11 @@ DEFAULT_CONF = {
     "verify_fail_threshold": 10,
 }
 
-PSQL = [
-    "docker", "exec", "-i", "sub2api-postgres",
-    "psql", "-U", "sub2api", "-d", "sub2api",
-    "-t", "-A", "-F", "|", "-c",
+# 现有 PostgreSQL 容器可继续使用。显式设置为空时使用本机 libpq 配置。
+db_container = os.getenv("PAYGUARD_PG_CONTAINER", "sub2api-postgres")
+PSQL = (["docker", "exec", "-i", db_container] if db_container else []) + [
+    "psql", "-X", "-w", "-U", os.getenv("PGUSER", "sub2api"),
+    "-d", os.getenv("PGDATABASE", "sub2api"), "-t", "-A", "-F", "|", "-c",
 ]
 
 
@@ -233,15 +234,32 @@ def psql(sql, timeout=30):
     return rows
 
 
-def docker_logs(container, since, timeout=60):
-    try:
-        p = subprocess.run(["docker", "logs", container, "--since", since],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           universal_newlines=True, timeout=timeout)
-        return (p.stdout or "").splitlines()
-    except Exception as e:
-        write_log("ERROR", "docker logs failed: %s" % e)
-        return []
+def webhook_logs(minutes):
+    """按 Nginx 的 $msec 过滤专用日志，兼容仍使用容器日志的已有配置。"""
+    path = os.getenv("PAYGUARD_ACCESS_LOG")
+    if not path:
+        result = subprocess.run(["docker", "logs", "sub2api-nginx", "--since", f"{minutes}m"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                universal_newlines=True, timeout=60, check=True)
+        yield from result.stdout.splitlines()
+        return
+
+    cutoff = time.time() - minutes * 60
+    for name in (path + ".1", path):
+        try:
+            stream = open(name, encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            if name != path:
+                continue
+            raise
+        with stream:
+            for line in stream:
+                try:
+                    timestamp = float(line.partition(" ")[0])
+                except ValueError:
+                    continue
+                if timestamp >= cutoff:
+                    yield line.rstrip()
 
 
 IP_RE = re.compile(r'([0-9]{1,3}(?:\.[0-9]{1,3}){3})"\s*$')
@@ -274,7 +292,7 @@ def check_fast_paid(conf, state, alerts):
 
 def check_webhook_ips(conf, state, alerts):
     allow = set(conf.get("gateway_ips") or [])
-    lines = docker_logs("sub2api-nginx", "20m")
+    lines = webhook_logs(20)
     hit = {}
     for line in lines:
         if "webhook/" not in line:
@@ -300,7 +318,7 @@ def check_webhook_ips(conf, state, alerts):
 def check_verify_fail_burst(conf, state, alerts):
     threshold = int(conf.get("verify_fail_threshold", 10))
     cnt = 0
-    for line in docker_logs("sub2api-nginx", "15m"):
+    for line in webhook_logs(15):
         if "webhook/" in line and re.search(r'" 40[0-9] ', line):
             cnt += 1
     if cnt >= threshold:

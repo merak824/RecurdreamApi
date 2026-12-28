@@ -61,6 +61,7 @@ func NewGitHubReleaseClient(proxyURL string, allowDirectOnProxyError bool) servi
 		downloadClient = &http.Client{Timeout: 10 * time.Minute}
 	}
 	downloadClient = cloneHTTPClient(downloadClient)
+	downloadClient.CheckRedirect = githubAPICheckRedirect(downloadClient.CheckRedirect)
 
 	return &githubReleaseClient{
 		httpClient:         apiClient,
@@ -81,6 +82,9 @@ func isGitHubAPIURL(url *url.URL) bool {
 
 func githubAPICheckRedirect(previous func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("invalid GitHub redirect")
+		}
 		if !isGitHubAPIURL(req.URL) {
 			req.Header.Del("Authorization")
 		}
@@ -178,8 +182,24 @@ func (c *githubReleaseClient) FetchRecentReleases(ctx context.Context, repo stri
 	return releases, nil
 }
 
+// Private release downloads use the asset API. Never attach the token to a browser or storage URL.
+func (c *githubReleaseClient) assetRequest(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	if isGitHubAPIURL(req.URL) && strings.HasPrefix(req.URL.Path, "/repos/"+service.RDReleaseRepo+"/releases/assets/") {
+		req.Header.Set("Accept", "application/octet-stream")
+		req.Header.Set("User-Agent", "Recurdream-Updater")
+		if c.updateGitHubToken != "" {
+			req.Header.Set("Authorization", "Bearer "+c.updateGitHubToken)
+		}
+	}
+	return req, nil
+}
+
 func (c *githubReleaseClient) DownloadFile(ctx context.Context, url, dest string, maxSize int64) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := c.assetRequest(ctx, url)
 	if err != nil {
 		return err
 	}
@@ -227,7 +247,7 @@ func (c *githubReleaseClient) DownloadFile(ctx context.Context, url, dest string
 }
 
 func (c *githubReleaseClient) FetchChecksumFile(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := c.assetRequest(ctx, url)
 	if err != nil {
 		return nil, err
 	}
@@ -242,5 +262,10 @@ func (c *githubReleaseClient) FetchChecksumFile(ctx context.Context, url string)
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	return io.ReadAll(resp.Body)
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if len(data) > limit {
+		return nil, fmt.Errorf("checksum file too large")
+	}
+	return data, err
 }

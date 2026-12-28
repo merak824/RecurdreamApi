@@ -14,7 +14,7 @@ go_version=$(awk '$1 == "go" { gsub(/\r/, "", $2); print $2; exit }' backend/go.
 
 expected_image="golang:${go_version}-alpine"
 
-for dockerfile in Dockerfile deploy/Dockerfile Dockerfile.prebuilt; do
+for dockerfile in Dockerfile deploy/Dockerfile; do
   grep -Eq "^ARG GOLANG_IMAGE=${expected_image}\r?$" "$dockerfile" || \
     fail "$dockerfile must set GOLANG_IMAGE to $expected_image"
 done

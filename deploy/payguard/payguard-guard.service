@@ -1,9 +1,10 @@
 [Unit]
 Description=sub2api payment security guard (fast-paid / rogue webhook / new-user big recharge)
-After=docker.service
-Wants=docker.service
+After=network-online.target nginx.service postgresql.service docker.service
 
 [Service]
 Type=oneshot
+Environment=PAYGUARD_ACCESS_LOG=/var/log/nginx/sub2api-payguard.log
+EnvironmentFile=-/etc/sub2api/payguard.env
 ExecStart=/usr/bin/python3 /data/sub2api/security/payguard.py guard
 Nice=10

@@ -18,7 +18,13 @@ export interface VersionInfo {
   release_info?: ReleaseInfo
   cached: boolean
   warning?: string
+  blocked_reason?: string
   build_type: string // "source" for manual builds, "release" for CI builds
+  target_version?: string
+  release_channel?: string
+  release_fingerprint?: string
+  pending_version?: string
+  backup_available?: boolean
 }
 
 /**
@@ -42,9 +48,11 @@ export async function checkUpdates(force = false): Promise<VersionInfo> {
 
 export interface UpdateResult {
   message?: string
+  already_up_to_date?: boolean
+  current_version?: string
+  latest_version?: string
   need_restart: boolean
   operation_id?: string
-  status?: 'queued' | 'running' | 'succeeded' | 'failed'
   version?: string
 }
 
@@ -76,21 +84,11 @@ const UPDATE_REQUEST_TIMEOUT_MS = 15 * 60 * 1000
  * Perform system update
  * Downloads and applies the latest version
  */
-export async function performUpdate(): Promise<UpdateResult> {
-  const { data } = await apiClient.post<UpdateResult>('/admin/system/update', undefined, {
+export async function performUpdate(target: string, fingerprint: string): Promise<UpdateResult> {
+  const expected = { expected_version: target, fingerprint }
+  const { data } = await apiClient.post<UpdateResult>('/admin/system/update', expected, {
     timeout: UPDATE_REQUEST_TIMEOUT_MS
   })
-  return data
-}
-
-/**
- * Get the current state of a Docker host-agent update operation.
- */
-export async function getUpdateStatus(operationId: string): Promise<UpdateResult> {
-  const { data } = await apiClient.get<UpdateResult>(
-    `/admin/system/update/${encodeURIComponent(operationId)}`,
-    { timeout: 15 * 1000 }
-  )
   return data
 }
 
@@ -125,7 +123,6 @@ export const systemAPI = {
   getVersion,
   checkUpdates,
   performUpdate,
-  getUpdateStatus,
   getRollbackVersions,
   rollback,
   restartService
