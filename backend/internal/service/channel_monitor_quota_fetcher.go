@@ -162,7 +162,9 @@ func (f *ChannelMonitorQuotaFetcher) Fetch(ctx context.Context, accountID int64)
 	}
 }
 
-// fetchShared 是 singleflight 的执行体：抓取一次并写入缓存，结果由同一 key 上
+type monitorModeScopeKey struct{}
+
+// fetchSharedInMode 是 singleflight 的执行体：抓取一次并写入缓存，结果由同一 key 上
 // 所有等待者共享。
 //
 // 开头必须重查缓存。Fetch 顶部的 cachedSnapshot 与下面的 flight.DoChan 之间有一个
@@ -173,12 +175,6 @@ func (f *ChannelMonitorQuotaFetcher) Fetch(ctx context.Context, accountID int64)
 // 这次重查一定命中，所以合并是确定的而不是尽力而为：storeSnapshot 发生在本函数
 // 返回之前，而 singleflight 删 key 发生在返回之后，因此「能新起一次飞行」必然蕴含
 // 「上一次的快照已经可见」。
-type monitorModeScopeKey struct{}
-
-func (f *ChannelMonitorQuotaFetcher) fetchShared(accountID int64) *domain.MonitorQuotaSnapshot {
-	return f.fetchSharedInMode(context.Background(), accountID)
-}
-
 func (f *ChannelMonitorQuotaFetcher) fetchSharedInMode(scope context.Context, accountID int64) *domain.MonitorQuotaSnapshot {
 	if cached, ok := f.cachedSnapshot(accountID, time.Now()); ok {
 		return cached

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,7 +276,11 @@ func (s *UpdateService) applyRD(ctx context.Context, r rdRelease) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() {
+		if err := os.RemoveAll(tmp); err != nil {
+			slog.Warn("清理更新临时目录失败", "error", err)
+		}
+	}()
 	checks, err := s.githubClient.FetchChecksumFile(ctx, rdAssetURL(r.Checksums.ID))
 	if err != nil || int64(len(checks)) != r.Checksums.Size || fmt.Sprintf("sha256:%x", sha256.Sum256(checks)) != r.Checksums.Digest {
 		return fmt.Errorf("校验文件下载或验证失败")
@@ -341,10 +346,14 @@ func binaryDigest(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	_, readErr := io.Copy(h, f)
+	closeErr := f.Close()
+	if readErr != nil {
+		return "", readErr
+	}
+	if closeErr != nil {
+		return "", closeErr
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }

@@ -1,16 +1,23 @@
 # 递归梦境API
 
-递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.32`，并保留 Recurdream 的本地定制。
+递归梦境API 是一个面向个人、团队和中转站运营场景的 AI API 网关系统。项目基于 [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api) 二次开发，当前主线已升级到 Sub2API `v0.2.33`，并保留 Recurdream 的本地定制。
 
 ## 当前版本
 
-- 当前版本：`v0.2.32-rd.2`
+- 本轮目标版本为 `v0.2.33-rd.1`，可安装版本以正式 [Release](https://github.com/merak824/RecurdreamApi/releases) 为准。
 - 本仓库主分支：`main`
 - 上游项目：[Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)
-- 上游最新同步版本：[v0.2.32](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.32)
-- Recurdream 定制基线：`v0.2.32` + 本地业务定制
+- 上游最新同步版本：[v0.2.33](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.33)
+- Recurdream 定制基线：`v0.2.33` + 本地业务定制
 
 ## 发布记录
+
+### v0.2.33-rd.1
+
+- 同步上游 v0.2.33。保留首字速度排序、探索和调度诊断，支持配置首字超时后的切号次数，默认 1 次。
+- 临时请求不支持的模型时，在原账号仍可用的情况下保留会话绑定。持续慢响应仍按原有首字策略处理。
+- 按图计费区分确认零图与未统计张数，补齐 WebSocket 多轮图片计数及尺寸，保留利润和首字记录。
+- 迁移 254 放宽用量记录的尺寸约束以支持 8K，保留原有尺寸和视频例外。已在 PostgreSQL 16 验证旧版写入、升级、旧版重新启动迁移和空库初始化。
 
 ### v0.2.32-rd.2
 

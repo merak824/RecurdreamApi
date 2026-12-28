@@ -18,11 +18,16 @@ CANDIDATE = "refs/heads/rd-candidate"
 BASE = r"(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})"
 RD = BASE + r"-rd\.[1-9]\d{0,8}"
 SQL = "backend/migrations"
-# The first systemd binary was installed before any rd/v* tag existed.
-FIRST_BASELINE = "f9a00d2935ea86ac83369286f6583a3dd5f9296c"
+# Last systemd installation before the first rd/v* tag (0.2.32-rd.2).
+FIRST_BASELINE = "65b79113c5ef25bc62e919280eb3d9a188fbd7e5"
 # Only reviewed additions, keyed by full path and the SHA-256 of the Git blob contents.
 # Record the compatibility evidence in the reviewing PR. Never approve edits/deletions here.
-REVIEWED_ADDITIONS = {}
+REVIEWED_ADDITIONS = {
+    # PostgreSQL 16: 254 only widens the size constraint. Checked old writes,
+    # upgrade with existing usage, 8K, video exemptions, rollback and fresh install.
+    "backend/migrations/254_allow_8k_image_usage.sql":
+        "98b5ea7a0c04d0186d6969432a425321ac02dfea9d3a39584b131552f02ac968",
+}
 MARKER = "<!-- rd-release-review:v1 "
 BOT = "github-actions[bot]"
 REPORT_LIMIT = 80
