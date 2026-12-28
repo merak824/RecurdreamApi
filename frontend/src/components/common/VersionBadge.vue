@@ -1,494 +1,142 @@
 <template>
-  <div class="relative">
-    <!-- Admin: Full version badge with dropdown -->
+  <div ref="root" class="relative" @keydown.esc="dismiss">
     <template v-if="isAdmin">
       <button
-        @click="toggleDropdown"
-        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
-        :class="[
-          hasUpdate || review || appStore.reviewUnavailable
-            ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
-            : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
-        ]"
+        ref="trigger"
+        type="button"
+        class="version-trigger relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600 dark:focus-visible:outline-primary-300"
+        :class="hasUpdate || pendingVersion || review || appStore.reviewUnavailable
+          ? 'bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20'
+          : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700'"
         :title="versionSummary"
+        :aria-expanded="dropdownOpen"
+        :aria-controls="dropdownOpen ? panelId : undefined"
+        @click="toggleDropdown"
       >
-        <span v-if="currentVersion" class="font-medium">v{{ currentVersion }}</span>
-        <span
-          v-else
-          class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
-        ></span>
-        <span v-if="appStore.reviewUnavailable" class="whitespace-nowrap font-medium" role="status">
-          {{ t('version.unknownBadge') }}
-        </span>
-        <span v-else-if="review" class="whitespace-nowrap font-medium" role="status">
+        <span v-if="currentVersion">v{{ currentVersion }}</span>
+        <span v-else>{{ t('version.checking') }}</span>
+        <span v-if="appStore.reviewUnavailable" role="status">{{ t('version.unknownBadge') }}</span>
+        <span v-else-if="review" role="status">
           {{ review.conflicts ? t('version.conflictBadge') : t('version.reviewBadge') }}
         </span>
-        <!-- Update indicator -->
-        <span v-if="hasUpdate" class="relative flex h-2 w-2">
-          <span
-            class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
-          ></span>
-          <span class="relative inline-flex h-2 w-2 rounded-full bg-amber-500"></span>
-        </span>
+        <span v-else-if="pendingVersion" role="status">{{ t('version.pending') }}</span>
+        <span v-if="hasUpdate && !pendingVersion" class="h-2 w-2 rounded-full bg-amber-600 dark:bg-amber-300" :aria-label="t('version.updateAvailable')" />
+        <Icon name="chevronDown" size="xs" aria-hidden="true" :class="{ 'rotate-180': dropdownOpen }" />
       </button>
 
-      <!-- Dropdown -->
       <transition name="dropdown">
-        <div
-          v-if="dropdownOpen"
-          ref="dropdownRef"
-          class="absolute -left-14 z-50 mt-2 max-h-[75vh] w-80 max-w-[90vw] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 sm:left-0 dark:border-dark-700 dark:bg-dark-800"
+        <section
+          v-if="dropdownOpen" :id="panelId" ref="panel" tabindex="-1"
+          :aria-label="t('version.currentVersion')"
+          class="version-panel absolute z-50 mt-2 overflow-y-auto overscroll-contain whitespace-normal rounded-2xl border border-gray-200 bg-white text-left text-gray-900 shadow-xl shadow-gray-900/15 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-50 dark:shadow-black/40"
         >
-          <!-- Header with refresh button -->
-          <div
-            class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-700"
-          >
-            <span class="text-sm font-medium text-gray-700 dark:text-dark-300">{{
-              t('version.currentVersion')
-            }}</span>
-            <button
-              @click="refreshVersion(true)"
-              class="inline-flex items-center gap-1 rounded-lg p-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-dark-200"
-              :disabled="loading || updating || rollingBack || restarting"
-              :title="t('version.checkUpdates')"
-            >
-              {{ t('version.checkUpdates') }}
-              <Icon
-                name="refresh"
-                size="sm"
-                :stroke-width="2"
-                :class="{ 'animate-spin': loading }"
-              />
-            </button>
+          <div class="bg-gradient-to-b from-primary-50 to-white px-5 pb-5 pt-2 dark:from-primary-400/10 dark:to-dark-800">
+            <div class="flex flex-wrap items-center justify-between gap-x-2">
+              <span class="inline-flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-dark-200">
+                <Icon name="cube" class="text-primary-700 dark:text-primary-300" aria-hidden="true" />
+                {{ t('version.currentVersion') }}
+              </span>
+              <button type="button" class="group -mr-2 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300"
+                :disabled="busy || loading" @click="refreshVersion">
+                <span class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 group-hover:bg-primary-100 dark:group-hover:bg-primary-400/10">
+                  <Icon name="refresh" size="sm" :stroke-width="2" :class="{ 'motion-safe:animate-spin': loading }" aria-hidden="true" />
+                  {{ loading ? t('version.checking') : t('version.checkUpdates') }}
+                </span>
+              </button>
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2" role="status">
+              <strong class="text-2xl font-bold tracking-tight tabular-nums">{{ currentVersion ? 'v' + currentVersion : '—' }}</strong>
+              <span v-if="pendingVersion" class="version-status bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-200">
+                <Icon name="clock" size="sm" aria-hidden="true" />{{ t('version.pending') }}
+              </span>
+              <span v-else-if="!loading && hasUpdate && !checkWarning" class="version-status bg-primary-100 text-primary-800 dark:bg-primary-400/15 dark:text-primary-200">
+                <Icon name="arrowUp" size="sm" aria-hidden="true" />{{ t('version.updateAvailable') }}
+              </span>
+              <span v-else-if="upToDate" class="version-status bg-emerald-100 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-300">
+                <Icon name="checkCircle" size="sm" :stroke-width="2" aria-hidden="true" />{{ t('version.upToDate') }}
+              </span>
+            </div>
+            <p v-if="pendingVersion || (latestVersion && currentVersion !== latestVersion && !checkWarning)"
+              class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-gray-600 dark:text-dark-300">
+              {{ pendingVersion ? t('version.installed') : t('version.latestVersion') }}
+              <span class="font-mono font-semibold text-primary-800 dark:text-primary-200">v{{ pendingVersion || latestVersion }}</span>
+            </p>
           </div>
 
-          <div class="p-4">
-            <!-- Loading state -->
-            <div v-if="loading" class="flex items-center justify-center py-6">
-              <svg class="h-6 w-6 animate-spin text-primary-500" fill="none" viewBox="0 0 24 24">
-                <circle
-                  class="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  stroke-width="4"
-                ></circle>
-                <path
-                  class="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                ></path>
-              </svg>
+          <div class="version-details space-y-3 px-5 text-sm leading-6">
+            <div v-if="review || appStore.reviewUnavailable" role="status"
+              class="rounded-xl border border-amber-300 bg-amber-50 px-3 pt-3 text-amber-950 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100">
+              <template v-if="review">
+                <p class="font-semibold">{{ t(appStore.reviewUnavailable ? 'version.lastPaused' : 'version.releasePaused', { version: review.version }) }}</p>
+                <p>{{ reviewReason }}</p>
+              </template>
+              <p v-if="appStore.reviewUnavailable">{{ t('version.reviewUnavailable') }}</p>
+              <a class="inline-flex min-h-11 items-center gap-1 font-medium underline underline-offset-4"
+                :href="reviewLink" target="_blank" rel="noopener noreferrer">
+                {{ t('version.reviewDetails') }}<Icon name="externalLink" size="sm" aria-hidden="true" />
+              </a>
+            </div>
+            <p v-if="checkWarning" role="alert" class="text-amber-900 dark:text-amber-200">{{ checkWarning }}</p>
+            <p v-else-if="appStore.noRelease" class="text-gray-600 dark:text-dark-300">{{ t('version.noPackage') }}</p>
+            <p v-if="!pendingVersion && blockedReason && blockedReason !== checkWarning" class="text-gray-600 dark:text-dark-300">{{ blockedReason }}</p>
+
+            <div v-if="notes.length">
+              <div class="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
+                <h3 class="font-semibold">{{ t('version.releaseNotes') }}</h3>
+                <time v-if="releaseDate" class="text-xs tabular-nums text-gray-600 dark:text-dark-300" :datetime="releaseInfo?.published_at">
+                  {{ releaseDate }}
+                </time>
+              </div>
+              <ul class="max-h-32 space-y-1 overflow-y-auto text-gray-700 dark:text-dark-200">
+                <li v-for="line in notes" :key="line.id" class="flex items-start gap-2.5">
+                  <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary-600 dark:bg-primary-400" aria-hidden="true" />
+                  <span>{{ line.text }} <code v-if="line.commit" class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-200">{{ line.commit }}</code></span>
+                </li>
+              </ul>
             </div>
 
-            <!-- Content -->
-            <template v-else>
-              <!-- Version display - centered and prominent -->
-              <div class="mb-4 text-center">
-                <div class="inline-flex items-center gap-2">
-                  <span
-                    v-if="currentVersion"
-                    class="text-2xl font-bold text-gray-900 dark:text-white"
-                    >v{{ currentVersion }}</span
-                  >
-                  <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
-                  <!-- Show check mark when up to date -->
-                  <span
-                    v-if="!pendingVersion && !hasUpdate && !checkWarning && !blockedReason && !review && !appStore.reviewUnavailable && !appStore.noRelease && currentVersion"
-                    class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
-                  >
-                    <svg
-                      class="h-3 w-3 text-green-600 dark:text-green-400"
-                      fill="currentColor"
-                      viewBox="0 0 20 20"
-                    >
-                      <path
-                        fill-rule="evenodd"
-                        d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                        clip-rule="evenodd"
-                      />
-                    </svg>
-                  </span>
+            <p v-if="updateError" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800 dark:bg-red-400/10 dark:text-red-200">{{ updateError }}</p>
+            <div v-if="pendingVersion && isReleaseBuild" class="space-y-2">
+              <template v-if="confirmUndo">
+                <p class="text-amber-900 dark:text-amber-200">{{ t('version.restoreConfirm', { version: pendingVersion }) }}</p>
+                <div class="flex flex-wrap gap-2">
+                  <button ref="undoCancel" type="button" class="secondary-button" :disabled="busy" @click="confirmUndo = false">{{ t('common.cancel') }}</button>
+                  <button type="button" class="primary-button" :disabled="busy || loading" @click="handleRollback({ undo_version: pendingVersion })">
+                    {{ rollingBack ? t('version.rollingBack') : t('version.undoConfirm') }}
+                  </button>
                 </div>
-                <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-                  {{ versionSummary }}
-                </p>
-              </div>
-
-              <div
-                v-if="review || appStore.reviewUnavailable"
-                role="status"
-                class="mb-3 space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
-              >
-                <template v-if="review">
-                  <p class="font-semibold">{{ t(appStore.reviewUnavailable ? 'version.lastPaused' : 'version.releasePaused', { version: review.version }) }}</p>
-                  <p>{{ reviewReason }}</p>
-                </template>
-                <p v-if="appStore.reviewUnavailable">{{ t('version.reviewUnavailable') }}</p>
-                <a
-                  class="inline-block font-medium underline underline-offset-2"
-                  :href="reviewLink"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ t('version.reviewDetails') }}</a>
-              </div>
-              <div v-if="isRD && releaseInfo?.body && !pendingVersion" class="mb-3 text-xs text-gray-600 dark:text-dark-300">
-                <p class="mb-1 font-medium">{{ t('version.releaseNotes') }}</p>
-                <p class="max-h-28 overflow-y-auto whitespace-pre-wrap break-words">{{ releaseInfo.body.slice(0, 3000) }}</p>
-              </div>
-              <p v-if="checkWarning" role="alert" class="mb-2 break-words text-xs text-amber-700 dark:text-amber-400">
-                {{ checkWarning }}
-              </p>
-              <p v-if="updating && updateMessage" class="mb-2 text-xs text-gray-500 dark:text-dark-400">
-                {{ updateMessage }}
-              </p>
-              <p v-if="!pendingVersion && blockedReason && blockedReason !== checkWarning" class="mb-2 break-words text-xs text-amber-700 dark:text-amber-400">
-                {{ blockedReason }}
-              </p>
-              <!-- Priority 1: Update error (must check before hasUpdate) -->
-              <div v-if="updateError" class="space-y-2">
-                <div
-                  class="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800/50 dark:bg-red-900/20"
-                >
-                  <div
-                    class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/50"
-                  >
-                    <Icon
-                      name="x"
-                      size="sm"
-                      :stroke-width="2"
-                      class="text-red-600 dark:text-red-400"
-                    />
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-red-700 dark:text-red-300">
-                      {{ t('version.updateFailed') }}
-                    </p>
-                    <p class="break-words text-xs text-red-600/70 dark:text-red-400/70">
-                      {{ updateError }}
-                    </p>
-                  </div>
-                </div>
-
-                <!-- Retry button -->
-                <button
-                  @click="refreshVersion(true)"
-                  :disabled="updating || rollingBack"
-                  class="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {{ t('version.checkUpdates') }}
-                </button>
-              </div>
-
-              <!-- Priority 2: Update success - need restart -->
-              <div v-else-if="pendingVersion" class="space-y-2">
-                <div
-                  class="flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-800/50 dark:bg-green-900/20"
-                >
-                  <div
-                    class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/50"
-                  >
-                    <svg
-                      class="h-4 w-4 text-green-600 dark:text-green-400"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      stroke-width="2"
-                    >
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-green-700 dark:text-green-300">
-                      {{ t('version.installed') }}
-                    </p>
-                    <p class="text-xs text-green-600/70 dark:text-green-400/70">
-                      {{ t('version.restartRequired') }}
-                    </p>
-                    <p v-if="updateMessage" class="text-xs text-green-600/70 dark:text-green-400/70">
-                      {{ updateMessage }}
-                    </p>
-                  </div>
-                </div>
-
-                <!-- Restart button -->
-                <button
-                  @click="handleRestart"
-                  :disabled="restarting || rollingBack"
-                  class="flex w-full items-center justify-center gap-2 rounded-lg bg-green-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <svg
-                    v-if="restarting"
-                    class="h-4 w-4 animate-spin"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      class="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      stroke-width="4"
-                    ></circle>
-                    <path
-                      class="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    ></path>
-                  </svg>
-                  <svg
-                    v-else
-                    class="h-4 w-4"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                    />
-                  </svg>
-                  <template v-if="restarting">
-                    <span>{{ t('version.restarting') }}</span>
-                  </template>
-                  <span v-else>{{ t('version.restartNow') }}</span>
-                </button>
-              </div>
-
-              <!-- Both source and release builds use the server preflight. -->
-              <div v-else-if="canInstall && hasUpdate" class="space-y-2">
-                <!-- Update button -->
-                <button
-                  @click="handleUpdate"
-                  :disabled="updating || !canDeployUpdate"
-                  class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <svg v-if="updating" class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle
-                      class="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      stroke-width="4"
-                    ></circle>
-                    <path
-                      class="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    ></path>
-                  </svg>
-                  <Icon v-else name="download" size="sm" :stroke-width="2" />
-                  {{ updating ? t('version.updating') : t('version.updateNow') }}
-                </button>
-              </div>
-
-              <div v-if="isReleaseBuild && appStore.backupAvailable && !updating" class="mt-2">
-                <button class="w-full py-2 text-xs text-amber-700 disabled:opacity-50 dark:text-amber-400"
-                  :disabled="rollingBack || restarting" @click="restoreBackup">
+              </template>
+              <div v-else class="flex flex-wrap gap-2">
+                <button v-if="appStore.backupAvailable" ref="undoTrigger" type="button" class="secondary-button" :disabled="busy || loading" @click="confirmUndo = true">
                   {{ t('version.restoreBackup') }}
                 </button>
+                <button type="button" class="primary-button" :disabled="busy || loading" @click="handleRestart">
+                  <Icon name="refresh" size="sm" aria-hidden="true" :class="{ 'motion-safe:animate-spin': restarting }" />
+                  {{ restarting ? t('version.restarting') : t('version.restartNow') }}
+                </button>
               </div>
-              <div v-if="!updateError && !pendingVersion && !updating && canInstall" class="space-y-2">
-                <!-- Version rollback entry -->
-                <div class="border-t border-gray-100 pt-2 dark:border-dark-700">
-                  <button
-                    @click="toggleRollbackPanel"
-                    class="group flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-50 hover:text-gray-600 dark:text-dark-500 dark:hover:bg-dark-700/50 dark:hover:text-dark-300"
-                  >
-                    <span class="flex items-center gap-1.5">
-                      <Icon name="clock" size="xs" :stroke-width="2" />
-                      {{ t('version.rollback') }}
-                    </span>
-                    <Icon
-                      name="chevronDown"
-                      size="xs"
-                      :stroke-width="2"
-                      class="transition-transform duration-200"
-                      :class="{ 'rotate-180': rollbackPanelOpen }"
-                    />
-                  </button>
-
-                  <transition name="rollback">
-                    <div v-if="rollbackPanelOpen" class="mt-2 space-y-2">
-                      <!-- Loading versions -->
-                      <div
-                        v-if="rollbackVersionsLoading"
-                        class="flex items-center justify-center py-4"
-                      >
-                        <svg
-                          class="h-5 w-5 animate-spin text-primary-500"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            class="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            stroke-width="4"
-                          ></circle>
-                          <path
-                            class="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                          ></path>
-                        </svg>
-                      </div>
-
-                      <!-- Load error + retry -->
-                      <div v-else-if="rollbackVersionsError" class="space-y-2">
-                        <p
-                          class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-600 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-400"
-                        >
-                          {{ rollbackVersionsError }}
-                        </p>
-                        <button
-                          @click="loadRollbackVersions"
-                          class="w-full rounded-lg border border-gray-200 py-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:border-dark-700 dark:text-dark-400 dark:hover:bg-dark-700/50 dark:hover:text-dark-200"
-                        >
-                          {{ t('version.retry') }}
-                        </button>
-                      </div>
-
-                      <!-- No versions available -->
-                      <p
-                        v-else-if="rollbackVersions.length === 0"
-                        class="py-3 text-center text-xs text-gray-400 dark:text-dark-500"
-                      >
-                        {{ t('version.noRollbackVersions') }}
-                      </p>
-
-                      <!-- Version list -->
-                      <template v-else>
-                        <p class="px-0.5 text-[11px] text-gray-400 dark:text-dark-500">
-                          {{ t('version.rollbackSelectVersion') }}
-                        </p>
-
-                        <button
-                          v-for="item in rollbackVersions"
-                          :key="item.version"
-                          @click="selectRollbackVersion(item.version)"
-                          :disabled="rollingBack"
-                          class="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
-                          :class="
-                            selectedRollbackVersion === item.version
-                              ? 'border-amber-300 bg-amber-50 shadow-sm dark:border-amber-700 dark:bg-amber-900/20'
-                              : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50 dark:border-dark-700 dark:hover:border-dark-600 dark:hover:bg-dark-700/40'
-                          "
-                        >
-                          <span class="flex items-center gap-2">
-                            <span
-                              class="flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-colors"
-                              :class="
-                                selectedRollbackVersion === item.version
-                                  ? 'border-amber-500'
-                                  : 'border-gray-300 dark:border-dark-500'
-                              "
-                            >
-                              <span
-                                v-if="selectedRollbackVersion === item.version"
-                                class="h-1.5 w-1.5 rounded-full bg-amber-500"
-                              ></span>
-                            </span>
-                            <span
-                              class="text-sm font-semibold"
-                              :class="
-                                selectedRollbackVersion === item.version
-                                  ? 'text-amber-700 dark:text-amber-300'
-                                  : 'text-gray-700 dark:text-dark-200'
-                              "
-                              >v{{ item.version }}</span
-                            >
-                          </span>
-                          <span class="text-[11px] tabular-nums text-gray-400 dark:text-dark-500">
-                            {{ formatPublishedAt(item.published_at) }}
-                          </span>
-                        </button>
-
-                        <!-- Confirm the selected rollback version -->
-                        <transition name="rollback">
-                          <div v-if="selectedRollbackVersion" class="space-y-2">
-                            <p
-                              class="flex items-start gap-1.5 px-0.5 text-[11px] leading-4 text-amber-600 dark:text-amber-400"
-                            >
-                              <Icon
-                                name="exclamationTriangle"
-                                size="xs"
-                                :stroke-width="2"
-                                class="mt-px flex-shrink-0"
-                              />
-                              {{ t('version.rdRollbackWarning') }}
-                            </p>
-
-                            <p
-                              v-if="rollbackError"
-                              class="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-600 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-400"
-                            >
-                              {{ rollbackError }}
-                            </p>
-
-                            <button
-                              @click="handleRollback"
-                              :disabled="rollingBack"
-                              class="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <svg
-                                v-if="rollingBack"
-                                class="h-4 w-4 animate-spin"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                              >
-                                <circle
-                                  class="opacity-25"
-                                  cx="12"
-                                  cy="12"
-                                  r="10"
-                                  stroke="currentColor"
-                                  stroke-width="4"
-                                ></circle>
-                                <path
-                                  class="opacity-75"
-                                  fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                ></path>
-                              </svg>
-                              <Icon v-else name="clock" size="sm" :stroke-width="2" />
-                              <span>{{
-                                rollingBack
-                                  ? t('version.rollingBack')
-                                  : t('version.rollbackConfirm', {
-                                      version: 'v' + selectedRollbackVersion
-                                    })
-                              }}</span>
-                            </button>
-                          </div>
-                        </transition>
-                      </template>
-                    </div>
-                  </transition>
-                </div>
-              </div>
-            </template>
+            </div>
+            <div v-else-if="canInstall && hasUpdate && !checkWarning" class="space-y-2">
+              <p v-if="appStore.backupAvailable" class="text-xs text-gray-600 dark:text-dark-300">{{ t('version.backupReplaced') }}</p>
+              <button type="button" class="primary-button w-full" :disabled="!canDeployUpdate" @click="handleUpdate">
+                <Icon :name="updating ? 'refresh' : 'download'" size="sm" aria-hidden="true" :class="{ 'motion-safe:animate-spin': updating }" />
+                {{ updating ? t('version.updating') : t('version.updateNow') }}
+              </button>
+            </div>
           </div>
-        </div>
+          <VersionRollback v-if="canInstall && !updating" :key="historyKey"
+            :has-backup="!!appStore.backupAvailable" :disabled="!!loading" :busy="rollingBack"
+            @confirm="handleRollback" />
+        </section>
       </transition>
     </template>
 
-    <!-- Non-admin: Simple static version text -->
-    <span v-else-if="version" class="text-xs text-gray-500 dark:text-dark-400">
-      v{{ version }}
-    </span>
+    <span v-else-if="version" class="text-xs text-gray-500 dark:text-dark-400">v{{ version }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import { buildGatewayUrl } from '@/api/url'
@@ -496,11 +144,11 @@ import {
   getVersion,
   performUpdate,
   restartService,
-  getRollbackVersions,
   rollback as rollbackAPI,
-  type RollbackVersionInfo
+  type RollbackTarget
 } from '@/api/admin/system'
 import Icon from '@/components/icons/Icon.vue'
+import VersionRollback from './VersionRollback.vue'
 
 const { t } = useI18n()
 
@@ -514,7 +162,10 @@ const appStore = useAppStore()
 const isAdmin = computed(() => authStore.isAdmin)
 
 const dropdownOpen = ref(false)
-const dropdownRef = ref<HTMLElement | null>(null)
+const panel = ref<HTMLElement>()
+const root = ref<HTMLElement>()
+const trigger = ref<HTMLButtonElement>()
+const panelId = useId()
 
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
@@ -547,64 +198,87 @@ const versionSummary = computed(() => {
 })
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
-const buildType = computed(() => appStore.buildType)
-// Update process states (local to this component)
+const isReleaseBuild = computed(() => isRD.value && appStore.buildType === 'release')
+const canInstall = computed(() => isReleaseBuild.value && !blockedReason.value && !pendingVersion.value)
+const upToDate = computed(() => !loading.value && !checkWarning.value && !review.value &&
+  !appStore.reviewUnavailable && !appStore.noRelease && !blockedReason.value &&
+  !!currentVersion.value && latestVersion.value === currentVersion.value)
+
+const releaseDate = computed(() => {
+  const date = new Date(releaseInfo.value?.published_at || '')
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, {
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  })
+})
+const notes = computed(() => {
+  if (!isRD.value || pendingVersion.value || checkWarning.value || !releaseInfo.value?.body) return []
+  return releaseInfo.value.body.slice(0, 3000).split(/\r?\n/).map((line, id) => {
+    const clean = line.trim().replace(/^(?:[·•]|[-*]\s)\s*/, '')
+    const commit = clean.match(/\s([0-9a-f]{7,40})$/)?.[1]
+    return { id, text: commit ? clean.slice(0, -commit.length).trim() : clean, commit }
+  }).filter(line => line.text)
+})
+
 const updating = ref(false)
 const restarting = ref(false)
-const updateError = ref('')
-const updateMessage = ref('')
-
-// Rollback states
-const rollbackPanelOpen = ref(false)
-const rollbackVersions = ref<RollbackVersionInfo[]>([])
-const rollbackVersionsLoading = ref(false)
-const rollbackVersionsError = ref('')
-const selectedRollbackVersion = ref('')
 const rollingBack = ref(false)
-const rollbackError = ref('')
-
-const isReleaseBuild = computed(() => isRD.value && buildType.value === 'release')
-const canInstall = computed(() => isReleaseBuild.value && !blockedReason.value && !pendingVersion.value)
+const busy = computed(() => updating.value || restarting.value || rollingBack.value)
+const updateError = ref('')
+const confirmUndo = ref(false)
+const undoTrigger = ref<HTMLButtonElement>()
+const undoCancel = ref<HTMLButtonElement>()
+const historyKey = ref(0)
 const canDeployUpdate = computed(() => canInstall.value && hasUpdate.value && !!targetVersion.value &&
-  !!appStore.releaseFingerprint && !checkWarning.value && !rollingBack.value)
+  !!appStore.releaseFingerprint && !checkWarning.value && !busy.value && !loading.value)
 
 function toggleDropdown() {
-  dropdownOpen.value = !dropdownOpen.value
+  if (dropdownOpen.value) closeDropdown()
+  else dropdownOpen.value = true
 }
 
 function closeDropdown() {
   dropdownOpen.value = false
+  confirmUndo.value = false
 }
 
-async function refreshVersion(force = true) {
-  if (!isAdmin.value) return
+function dismiss() {
+  if (confirmUndo.value) {
+    confirmUndo.value = false
+    return
+  }
+  closeDropdown()
+  trigger.value?.focus()
+}
 
-  // Reset update states when refreshing
+async function refreshVersion() {
+  if (!isAdmin.value || busy.value || loading.value) return
   updateError.value = ''
-  updateMessage.value = ''
-  resetRollbackState()
+  confirmUndo.value = false
+  historyKey.value++
+  await appStore.fetchVersion(true)
+}
 
-  await appStore.fetchVersion(force)
+function markInstalled(version: string, hasBackup: boolean) {
+  appStore.pendingVersion = version
+  appStore.hasUpdate = false
+  appStore.backupAvailable = hasBackup
 }
 
 async function handleUpdate() {
-  if (updating.value || !canDeployUpdate.value) return
-
+  if (!isAdmin.value || !canDeployUpdate.value) return
+  const target = targetVersion.value
   updating.value = true
   updateError.value = ''
-  updateMessage.value = t('version.updateStarting')
-
   try {
-    const result = await performUpdate(targetVersion.value, appStore.releaseFingerprint)
+    const result = await performUpdate(target, appStore.releaseFingerprint)
     if (result.already_up_to_date) {
       await appStore.fetchVersion(true)
-      updateMessage.value = ''
       return
     }
-    if (!result.need_restart || (result.version && result.version !== targetVersion.value)) {
+    if (!result.need_restart || (result.version && result.version !== target)) {
       throw new Error(t('version.versionMismatch'))
     }
-    markInstalled(targetVersion.value)
+    markInstalled(target, true)
   } catch (error: unknown) {
     const err = error as { response?: { data?: { message?: string } }; message?: string }
     updateError.value = err.response?.data?.message || err.message || t('version.updateFailed')
@@ -613,107 +287,58 @@ async function handleUpdate() {
   }
 }
 
-function resetRollbackState() {
-  rollbackPanelOpen.value = false
-  rollbackVersions.value = []
-  rollbackVersionsError.value = ''
-  selectedRollbackVersion.value = ''
-  rollbackError.value = ''
-}
+async function handleRollback(target: RollbackTarget) {
+  if (!isAdmin.value || !isReleaseBuild.value || busy.value || loading.value) return
+  if ('undo_version' in target) {
+    if (!confirmUndo.value || !appStore.backupAvailable || !pendingVersion.value || target.undo_version !== pendingVersion.value) return
+  } else if (!canInstall.value) return
 
-async function toggleRollbackPanel() {
-  if (!isAdmin.value) return
-  rollbackPanelOpen.value = !rollbackPanelOpen.value
-  if (
-    rollbackPanelOpen.value &&
-    canInstall.value &&
-    rollbackVersions.value.length === 0 &&
-    !rollbackVersionsLoading.value
-  ) {
-    await loadRollbackVersions()
-  }
-}
-
-async function loadRollbackVersions() {
-  if (!isAdmin.value) return
-  rollbackVersionsLoading.value = true
-  rollbackVersionsError.value = ''
-  try {
-    const data = await getRollbackVersions()
-    rollbackVersions.value = data.versions || []
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    rollbackVersionsError.value =
-      err.response?.data?.message || err.message || t('version.loadVersionsFailed')
-  } finally {
-    rollbackVersionsLoading.value = false
-  }
-}
-
-function selectRollbackVersion(version: string) {
-  if (rollingBack.value) return
-  rollbackError.value = ''
-  selectedRollbackVersion.value = selectedRollbackVersion.value === version ? '' : version
-}
-
-function formatPublishedAt(publishedAt: string): string {
-  if (!publishedAt) return ''
-  const date = new Date(publishedAt)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString()
-}
-
-function markInstalled(version: string) {
-  appStore.pendingVersion = version
-  appStore.hasUpdate = false
-  appStore.backupAvailable = true
-  updateMessage.value = ''
-}
-
-async function restoreBackup() {
-  if (!isAdmin.value || !isReleaseBuild.value || !appStore.backupAvailable || rollingBack.value || restarting.value || updating.value || !window.confirm(t('version.restoreConfirm'))) return
   rollingBack.value = true
   updateError.value = ''
   try {
-    const result = await rollbackAPI()
-    resetRollbackState()
-    appStore.backupAvailable = false
-    appStore.pendingVersion = result.version || ''
-    updateMessage.value = ''
-    if (!result.need_restart) {
+    const result = await rollbackAPI(target)
+    if ('undo_version' in target) {
+      if (result.need_restart) throw new Error(t('version.versionMismatch'))
+      confirmUndo.value = false
+      markInstalled('', false)
+      appStore.updateBlockedReason = ''
       appStore.showSuccess(t('version.restored'))
       await appStore.fetchVersion(true)
+      return
     }
-  } catch (error) {
-    updateError.value = (error as Error).message || t('version.rollbackFailed')
-  } finally {
-    rollingBack.value = false
-  }
-}
-
-async function handleRollback() {
-  if (!isAdmin.value) return
-  if (!canInstall.value || rollingBack.value || updating.value || !selectedRollbackVersion.value) return
-
-  rollingBack.value = true
-  rollbackError.value = ''
-
-  try {
-    const result = await rollbackAPI(selectedRollbackVersion.value)
-    rollbackPanelOpen.value = false
-    markInstalled(result.version || selectedRollbackVersion.value)
+    const version = 'version' in target ? target.version : target.backup_version
+    if (!result.need_restart || result.version !== version) throw new Error(t('version.versionMismatch'))
+    markInstalled(version, 'version' in target)
   } catch (error: unknown) {
     const err = error as { response?: { data?: { message?: string } }; message?: string }
-    rollbackError.value = err.response?.data?.message || err.message || t('version.rollbackFailed')
+    updateError.value = err.response?.data?.message || err.message || t('version.rollbackFailed')
+    historyKey.value++
   } finally {
     rollingBack.value = false
   }
 }
+
+watch([currentVersion, pendingVersion, () => appStore.backupAvailable], () => {
+  confirmUndo.value = false
+  historyKey.value++
+})
+
+// Keep keyboard control inside the popover when the focused action is replaced.
+watch(confirmUndo, (confirming) => {
+  if (dropdownOpen.value) (confirming ? undoCancel : undoTrigger).value?.focus()
+}, { flush: 'post' })
+
+watch([busy, loading], ([acting, checking]) => {
+  if (dropdownOpen.value && !acting && !checking && document.activeElement === document.body) {
+    panel.value?.focus()
+  }
+}, { flush: 'post' })
 
 let stopRestartPolling: (() => void) | undefined
 
 async function handleRestart() {
-  if (restarting.value || rollingBack.value) return
+  if (!isAdmin.value || busy.value || loading.value) return
+  updateError.value = ''
   const expected = pendingVersion.value
   if (!isReleaseBuild.value || !expected) return
 
@@ -786,19 +411,17 @@ async function handleRestart() {
 }
 
 function handleClickOutside(event: MouseEvent) {
-  const target = event.target as Node
-  const button = (event.target as Element).closest('button')
-  if (dropdownRef.value && !dropdownRef.value.contains(target) && !button?.contains(target)) {
-    closeDropdown()
-  }
+  if (dropdownOpen.value && root.value && !event.composedPath().includes(root.value)) closeDropdown()
 }
 
 // Show the notice once per tab and distinct problem. Keep the badge until the issue closes.
 const noticeKey = 'rd-release-review'
 let lastNotice = ''
 let noticeId = ''
-watch([isAdmin, review, () => appStore.reviewUnavailable, () => appStore.versionLoaded], ([admin, item, unavailable, loaded]) => {
-  if (noticeId && (!admin || !item || unavailable)) {
+watch([isAdmin, review, () => appStore.reviewUnavailable, () => appStore.versionLoaded,
+  () => appStore.mobileOpen], ([admin, item, unavailable, loaded, mobileOpen]) => {
+  // On phones the sidebar badge already presents the warning. Keep the menu reachable.
+  if (noticeId && (!admin || !item || unavailable || mobileOpen)) {
     appStore.hideToast(noticeId)
     noticeId = ''
   }
@@ -811,7 +434,7 @@ watch([isAdmin, review, () => appStore.reviewUnavailable, () => appStore.version
     else sessionStorage.removeItem(noticeKey)
   } catch { /* Keep in-memory deduplication when storage is disabled. */ }
   lastNotice = key
-  if (item && previous !== key) {
+  if (item && previous !== key && !mobileOpen) {
     if (noticeId) appStore.hideToast(noticeId)
     noticeId = appStore.showWarning(t('version.reviewToast', { version: item.version, reason: reviewReason.value }), 8000)
   }
@@ -848,32 +471,76 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.dropdown-enter-active,
-.dropdown-leave-active {
-  transition: all 0.2s ease;
+.version-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
 }
 
-.dropdown-enter-from,
-.dropdown-leave-to {
-  opacity: 0;
-  transform: scale(0.95) translateY(-4px);
+.version-panel {
+  /* The trigger starts 4.5rem from the viewport edge. Keep a 0.75rem gutter. */
+  left: clamp(-3.75rem, 100vw - 29.25rem, 0rem);
+  width: min(24rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 5rem - env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  transform-origin: top left;
 }
 
-.rollback-enter-active,
-.rollback-leave-active {
-  transition: all 0.2s ease;
+.version-panel:focus-visible {
+  @apply outline outline-2 -outline-offset-2 outline-primary-700 dark:outline-primary-300;
 }
 
-.rollback-enter-from,
-.rollback-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+.version-details:not(:empty) {
+  @apply pb-5;
 }
 
-.line-clamp-3 {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.version-panel :deep(button),
+.version-panel :deep(a) {
+  @apply min-h-11 cursor-pointer transition-colors duration-150;
+  @apply focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-700 dark:focus-visible:outline-primary-300;
+  @apply disabled:cursor-not-allowed disabled:opacity-60;
+}
+
+.version-panel :deep(button:active:not(:disabled)) {
+  @apply opacity-75;
+}
+
+.version-status {
+  @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold;
+}
+
+.primary-button {
+  @apply inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2 font-semibold text-white hover:bg-primary-800;
+  @apply dark:bg-primary-300 dark:text-dark-950 dark:hover:bg-primary-200;
+}
+
+.version-panel .primary-button:focus-visible {
+  @apply outline-white dark:outline-dark-950;
+}
+
+.secondary-button {
+  @apply rounded-lg border border-gray-300 px-3 py-2 font-medium hover:bg-gray-100 dark:border-dark-600 dark:hover:bg-dark-700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dropdown-enter-active,
+  .dropdown-leave-active {
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+
+  .dropdown-enter-from,
+  .dropdown-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .version-trigger,
+  .version-panel :deep(*) {
+    transition: none;
+  }
 }
 </style>

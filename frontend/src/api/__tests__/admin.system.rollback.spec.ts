@@ -13,6 +13,7 @@ vi.mock('../client', () => ({
 }))
 
 import {
+  getLocalBackup,
   getRollbackVersions,
   performUpdate,
   rollback,
@@ -39,6 +40,23 @@ describe('admin system rollback API', () => {
 
     expect(get).toHaveBeenCalledWith('/admin/system/rollback-versions')
     expect(result.versions).toEqual(versions)
+  })
+
+  it('selects local history without depending on an online version query', async () => {
+    const backup = { version: '0.2.32-rd.2', fingerprint: 'binary', backed_up_at: '2026-12-28T00:00:00Z' }
+    get.mockResolvedValue({ data: { backup } })
+    expect(await getLocalBackup()).toEqual(backup)
+    expect(get).toHaveBeenCalledWith('/admin/system/rollback-versions', { params: { source: 'local' } })
+  })
+
+  it.each([
+    { version: '0.2.32-rd.2', fingerprint: 'archive' },
+    { backup_version: '0.2.32-rd.2', fingerprint: 'binary' },
+    { undo_version: '0.2.33-rd.1' }
+  ])('preserves the selected rollback target %o', async target => {
+    post.mockResolvedValue({ data: { need_restart: true } })
+    await rollback(target)
+    expect(post).toHaveBeenCalledWith('/admin/system/rollback', target, { timeout: 15 * 60 * 1000 })
   })
 
   it('rollback posts the target version in the request body', async () => {

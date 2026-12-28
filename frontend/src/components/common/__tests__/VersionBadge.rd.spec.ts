@@ -6,7 +6,7 @@ import VersionBadge from '../VersionBadge.vue'
 
 const api = vi.hoisted(() => ({
   getVersion: vi.fn(), restartService: vi.fn(), performUpdate: vi.fn(),
-  rollback: vi.fn(), getRollbackVersions: vi.fn()
+  rollback: vi.fn(), getRollbackVersions: vi.fn(), getLocalBackup: vi.fn()
 }))
 vi.mock('@/api/admin/system', () => api)
 vi.mock('@/stores', () => ({ useAppStore: () => store, useAuthStore: () => auth }))
@@ -19,7 +19,7 @@ const auth = reactive({ isAdmin: true })
 const review = { issue: 1, version: '0.2.33', conflicts: true, database: true }
 const store = reactive({
   releaseReview: null as ReleaseReview | null, versionLoaded: true, noRelease: false,
-  reviewUnavailable: false, showWarning: vi.fn(), hideToast: vi.fn(),
+  mobileOpen: false, reviewUnavailable: false, showWarning: vi.fn(), hideToast: vi.fn(),
   currentVersion: '0.2.32-rd.2', latestVersion: target, releaseChannel: 'rd',
   releaseFingerprint: 'assets', pendingVersion: '', hasUpdate: true, buildType: 'release',
   backupAvailable: false, fetchVersion: vi.fn(), showSuccess: vi.fn(),
@@ -43,10 +43,12 @@ async function open() {
 beforeEach(() => {
   vi.useFakeTimers()
   vi.resetAllMocks()
+  api.getLocalBackup.mockResolvedValue(null)
+  api.getRollbackVersions.mockResolvedValue({ versions: [] })
   store.showWarning.mockReturnValue('review-notice')
   auth.isAdmin = true
   sessionStorage.clear()
-  Object.assign(store, { pendingVersion: '', hasUpdate: true, backupAvailable: false,
+  Object.assign(store, { mobileOpen: false, pendingVersion: '', hasUpdate: true, backupAvailable: false,
     releaseReview: null, reviewUnavailable: false, latestVersion: target, noRelease: false })
   vi.stubGlobal('fetch', health.mockImplementation(() => new Response('{"status":"ok"}', {
     headers: { 'X-Sub2API-Boot-ID': 'new' }
@@ -88,6 +90,21 @@ it('notifies before opening the menu, links to the issue and clears on resolutio
   expect(wrapper.text()).toContain('version.reviewBadge')
   expect(wrapper.text()).toContain('version.databaseReason')
   expect(wrapper.text()).not.toContain('version.conflictReason')
+})
+
+it('keeps the mobile review badge and link accessible without a toast over the open sidebar', async () => {
+  store.releaseReview = review
+  const wrapper = mount(VersionBadge)
+  expect(store.showWarning).toHaveBeenCalledOnce()
+  store.mobileOpen = true
+  await nextTick()
+  expect(store.hideToast).toHaveBeenCalledWith('review-notice')
+  store.releaseReview = { ...review, issue: 2 }
+  await nextTick()
+  await wrapper.get('button').trigger('click')
+  expect(wrapper.get('button').text()).toContain('version.conflictBadge')
+  expect(wrapper.get('a').attributes('href')).toBe('https://github.com/merak824/RecurdreamApi/issues/2')
+  expect(store.showWarning).toHaveBeenCalledOnce()
 })
 
 it('deduplicates across remounts and notifies again after resolution', async () => {
@@ -202,19 +219,22 @@ it('can undo an installation before restart with a confirmed local restore', asy
   store.backupAvailable = true
   store.pendingVersion = target
   store.hasUpdate = false
-  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   api.rollback.mockResolvedValue({ need_restart: false })
   const { wrapper, click } = await open()
+  expect(wrapper.text()).not.toContain('version.rollback')
   await click('restoreBackup')
   expect(api.rollback).not.toHaveBeenCalled()
+  await wrapper.get('button').trigger('keydown.esc')
+  expect(wrapper.text()).not.toContain('version.undoConfirm')
   await click('restoreBackup')
-  expect(api.rollback).toHaveBeenCalledWith()
+  await click('undoConfirm')
+  expect(api.rollback).toHaveBeenCalledWith({ undo_version: target })
   expect(wrapper.text()).not.toContain('version.restartNow')
   expect(store.fetchVersion).toHaveBeenCalledWith(true)
 })
 
 it('keeps history accessible alongside a newer release without upstream install commands', async () => {
-  api.getRollbackVersions.mockResolvedValue({ versions: [{ version: '0.2.32-rd.1' }] })
+  api.getRollbackVersions.mockResolvedValue({ versions: [{ version: '0.2.32-rd.1', fingerprint: 'package' }] })
   const { wrapper, click } = await open()
   await click('rollback')
   const row = wrapper.findAll('button').find(b => b.text().includes('0.2.32-rd.1'))!
@@ -222,6 +242,110 @@ it('keeps history accessible alongside a newer release without upstream install 
   expect(wrapper.text()).not.toContain('install.sh')
   api.rollback.mockResolvedValue({ version: '0.2.32-rd.1', need_restart: true })
   await click('rollbackConfirm')
-  expect(api.rollback).toHaveBeenCalledWith('0.2.32-rd.1')
+  expect(api.rollback).toHaveBeenCalledWith({ version: '0.2.32-rd.1', fingerprint: 'package' })
   expect(wrapper.text()).toContain('version.restartNow')
+})
+
+const backup = { version: '0.2.32-rd.1', fingerprint: 'sha256', backed_up_at: '2026-12-28T02:10:00Z' }
+
+it('unifies local and remote versions with the local copy first and no duplicate downloads', async () => {
+  store.backupAvailable = true
+  api.getLocalBackup.mockResolvedValue(backup)
+  api.getRollbackVersions.mockResolvedValue({ versions: [
+    { version: backup.version, fingerprint: 'remote' },
+    { version: '0.2.31-rd.3', published_at: '2026-12-27T13:00:00Z' }
+  ] })
+  const { wrapper, click } = await open()
+  expect(api.getLocalBackup).not.toHaveBeenCalled()
+  expect(wrapper.text()).not.toContain('version.restoreBackup')
+  expect(wrapper.text()).toContain('version.backupHint')
+  await click('rollback')
+  const rows = wrapper.findAll('li button')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].text()).toContain('version.localBackup')
+  expect(rows[0].get('time').attributes('datetime')).toBe(backup.backed_up_at)
+  expect(rows[1].text()).toContain('version.remoteRelease')
+  store.hasUpdate = false
+  await rows[1].trigger('click')
+  expect(wrapper.text()).toContain('version.backupReplaced')
+  expect(wrapper.text()).not.toContain('version.backupConsumed')
+  await wrapper.findAll('button').find(b => b.text() === 'common.cancel')!.trigger('click')
+  await rows[0].trigger('click')
+  expect(wrapper.text()).not.toContain('version.backupReplaced')
+  expect(wrapper.text()).toContain('version.rdRollbackWarning')
+  expect(wrapper.text()).toContain('version.backupConsumed')
+  expect(api.rollback).not.toHaveBeenCalled()
+  await wrapper.findAll('button').find(b => b.text() === 'common.cancel')!.trigger('click')
+  expect(wrapper.text()).not.toContain('version.rollbackConfirm')
+  await rows[0].trigger('click')
+  api.rollback.mockResolvedValue({ version: backup.version, need_restart: true })
+  await click('rollbackConfirm')
+  expect(api.rollback).toHaveBeenCalledWith({ backup_version: backup.version, fingerprint: backup.fingerprint })
+  expect(wrapper.text()).toContain('version.restartNow')
+  expect(wrapper.text()).not.toContain('version.restoreBackup')
+  expect(store.backupAvailable).toBe(false)
+  expect(store.pendingVersion).toBe(backup.version)
+  expect(api.restartService).not.toHaveBeenCalled()
+})
+
+it('keeps a verified backup usable while GitHub is still loading and after it fails', async () => {
+  store.backupAvailable = true
+  api.getLocalBackup.mockResolvedValue(backup)
+  let fail!: () => void
+  api.getRollbackVersions.mockReturnValueOnce(new Promise((_, reject) => { fail = () => reject(new Error('offline')) }))
+  const { wrapper, click } = await open()
+  await click('rollback')
+  expect(wrapper.text()).toContain('version.historyChecking')
+  expect(wrapper.text()).toContain(backup.version)
+  await wrapper.get('li button').trigger('click')
+  expect(wrapper.text()).toContain('version.rollbackConfirm')
+  await wrapper.get('li button').trigger('keydown.esc')
+  fail()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.text()).toContain('version.historyUnavailable')
+  expect(wrapper.text()).not.toContain('version.noRollbackVersions')
+  await click('retry')
+  expect(api.getLocalBackup).toHaveBeenCalledOnce()
+  expect(wrapper.text()).not.toContain('version.historyUnavailable')
+  expect(wrapper.text()).toContain(backup.version)
+})
+
+it('offers the online copy on backup failure and rejects a mismatched result', async () => {
+  api.getLocalBackup.mockRejectedValue(new Error('bad digest'))
+  api.getRollbackVersions.mockResolvedValue({ versions: [{ version: backup.version, fingerprint: 'remote' }] })
+  api.rollback.mockResolvedValue({ version: 'wrong', need_restart: true })
+  const { wrapper, click } = await open()
+  await click('rollback')
+  expect(wrapper.text()).toContain('version.backupUnavailable')
+  await wrapper.get('li button').trigger('click')
+  await click('rollbackConfirm')
+  expect(api.rollback).toHaveBeenCalledWith({ version: backup.version, fingerprint: 'remote' })
+  expect(wrapper.text()).toContain('version.versionMismatch')
+  expect(wrapper.text()).not.toContain('version.restartNow')
+})
+
+it('shows the empty state only after both lookups and clears history on a forced check', async () => {
+  const { wrapper, click } = await open()
+  await click('rollback')
+  expect(wrapper.text()).toContain('version.noRollbackVersions')
+  api.getLocalBackup.mockResolvedValue({ ...backup, newer: true, version: target })
+  await click('checkUpdates')
+  await click('rollback')
+  expect(wrapper.text()).not.toContain('version.noRollbackVersions')
+  expect(wrapper.text()).toContain('version.restoreAction')
+  expect(api.getLocalBackup).toHaveBeenCalledTimes(2)
+})
+
+it('does not switch an online selection to a local restore when the response order changes', async () => {
+  let finish!: () => void
+  api.getLocalBackup.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(backup) }))
+  api.getRollbackVersions.mockResolvedValue({ versions: [{ version: backup.version }] })
+  const { wrapper, click } = await open()
+  await click('rollback')
+  expect(wrapper.find('li button').exists()).toBe(false)
+  expect(wrapper.text()).toContain('version.backupChecking')
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.findAll('li button')).toHaveLength(1)
+  expect(wrapper.get('li button').text()).toContain('version.localBackup')
 })

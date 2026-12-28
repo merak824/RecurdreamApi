@@ -70,7 +70,28 @@ export interface RollbackVersionInfo {
   version: string
   published_at: string
   html_url: string
+  fingerprint?: string
 }
+
+export interface LocalBackup {
+  version: string
+  backed_up_at: string
+  fingerprint: string
+  newer?: boolean
+}
+
+// This request never waits for GitHub. Only history expansion inspects the backup binary.
+export async function getLocalBackup(): Promise<LocalBackup | null> {
+  const { data } = await apiClient.get<{ backup: LocalBackup | null }>(
+    '/admin/system/rollback-versions', { params: { source: 'local' } }
+  )
+  return data.backup
+}
+
+export type RollbackTarget =
+  | { version: string; fingerprint?: string }
+  | { backup_version: string; fingerprint: string }
+  | { undo_version: string }
 
 /**
  * Get versions available for rollback (up to 3 versions older than current)
@@ -104,12 +125,13 @@ export async function performUpdate(target: string, fingerprint: string): Promis
 
 /**
  * Rollback to a previous version
- * @param version - Target version (e.g. "0.1.146"); omit to restore the local backup binary
+ * Bind new requests to the displayed package, backup, or pending installation.
+ * Older callers may still specify a remote version or omit the body for a local restore.
  */
-export async function rollback(version?: string): Promise<UpdateResult> {
+export async function rollback(target?: RollbackTarget | string): Promise<UpdateResult> {
   const { data } = await apiClient.post<UpdateResult>(
     '/admin/system/rollback',
-    version ? { version } : undefined,
+    typeof target === 'string' ? { version: target } : target,
     { timeout: UPDATE_REQUEST_TIMEOUT_MS }
   )
   return data
@@ -134,6 +156,7 @@ export const systemAPI = {
   checkUpdates,
   performUpdate,
   getRollbackVersions,
+  getLocalBackup,
   rollback,
   restartService
 }
