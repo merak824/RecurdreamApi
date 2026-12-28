@@ -10,6 +10,7 @@ import { i18n } from '@/i18n'
 import {
   checkUpdates as checkUpdatesAPI,
   type VersionInfo,
+  type ReleaseReview,
   type ReleaseInfo
 } from '@/api/admin/system'
 import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
@@ -52,6 +53,10 @@ export const useAppStore = defineStore('app', () => {
   const releaseFingerprint = ref('')
   const releaseChannel = ref('')
   const versionWarning = ref('')
+  const releaseReview = ref<ReleaseReview | null>(null)
+  const reviewUnavailable = ref(false)
+  const noRelease = ref(false)
+  let versionCheckedAt = 0
   const updateBlockedReason = ref('')
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
@@ -255,7 +260,7 @@ export const useAppStore = defineStore('app', () => {
    */
   async function fetchVersion(force = false): Promise<VersionInfo | null> {
     // Return cached data if available and not forcing refresh
-    if (versionLoaded.value && !force) {
+    if (versionLoaded.value && !force && Date.now() - versionCheckedAt < 10 * 60_000) {
       return {
         current_version: currentVersion.value,
         latest_version: latestVersion.value,
@@ -265,6 +270,9 @@ export const useAppStore = defineStore('app', () => {
         release_fingerprint: releaseFingerprint.value,
         release_channel: releaseChannel.value,
         warning: versionWarning.value,
+        release_review: releaseReview.value || undefined,
+        review_unavailable: reviewUnavailable.value,
+        no_release: noRelease.value,
         blocked_reason: updateBlockedReason.value,
         has_update: hasUpdate.value,
         build_type: buildType.value,
@@ -289,6 +297,10 @@ export const useAppStore = defineStore('app', () => {
       releaseFingerprint.value = data.release_fingerprint || ''
       releaseChannel.value = data.release_channel || ''
       versionWarning.value = data.warning || ''
+      releaseReview.value = data.release_review || null
+      reviewUnavailable.value = !!data.review_unavailable
+      noRelease.value = !!data.no_release
+      versionCheckedAt = Date.now()
       updateBlockedReason.value = data.blocked_reason || ''
       hasUpdate.value = data.has_update
       buildType.value = data.build_type || 'source'
@@ -297,6 +309,8 @@ export const useAppStore = defineStore('app', () => {
       return data
     } catch (error) {
       versionWarning.value = i18n.global.t('version.checkIncomplete')
+      reviewUnavailable.value = true
+      noRelease.value = false
       versionLoaded.value = false
       console.error('Failed to fetch version:', error)
       return null
@@ -317,6 +331,9 @@ export const useAppStore = defineStore('app', () => {
     releaseFingerprint.value = ''
     releaseChannel.value = ''
     versionWarning.value = ''
+    releaseReview.value = null
+    reviewUnavailable.value = false
+    noRelease.value = false
     updateBlockedReason.value = ''
   }
 
@@ -506,6 +523,9 @@ export const useAppStore = defineStore('app', () => {
     releaseFingerprint,
     releaseChannel,
     versionWarning,
+    releaseReview,
+    reviewUnavailable,
+    noRelease,
     updateBlockedReason,
 
     // Computed

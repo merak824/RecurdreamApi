@@ -6,7 +6,7 @@
         @click="toggleDropdown"
         class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
         :class="[
-          hasUpdate
+          hasUpdate || review || appStore.reviewUnavailable
             ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
         ]"
@@ -17,6 +17,12 @@
           v-else
           class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
         ></span>
+        <span v-if="appStore.reviewUnavailable" class="whitespace-nowrap font-medium" role="status">
+          {{ t('version.unknownBadge') }}
+        </span>
+        <span v-else-if="review" class="whitespace-nowrap font-medium" role="status">
+          {{ review.conflicts ? t('version.conflictBadge') : t('version.reviewBadge') }}
+        </span>
         <!-- Update indicator -->
         <span v-if="hasUpdate" class="relative flex h-2 w-2">
           <span
@@ -31,7 +37,7 @@
         <div
           v-if="dropdownOpen"
           ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 max-h-[75vh] w-80 max-w-[90vw] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
+          class="absolute -left-14 z-50 mt-2 max-h-[75vh] w-80 max-w-[90vw] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 sm:left-0 dark:border-dark-700 dark:bg-dark-800"
         >
           <!-- Header with refresh button -->
           <div
@@ -89,7 +95,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!pendingVersion && !hasUpdate && !checkWarning && !blockedReason && currentVersion"
+                    v-if="!pendingVersion && !hasUpdate && !checkWarning && !blockedReason && !review && !appStore.reviewUnavailable && !appStore.noRelease && currentVersion"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -110,6 +116,23 @@
                 </p>
               </div>
 
+              <div
+                v-if="review || appStore.reviewUnavailable"
+                role="status"
+                class="mb-3 space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+              >
+                <template v-if="review">
+                  <p class="font-semibold">{{ t(appStore.reviewUnavailable ? 'version.lastPaused' : 'version.releasePaused', { version: review.version }) }}</p>
+                  <p>{{ reviewReason }}</p>
+                </template>
+                <p v-if="appStore.reviewUnavailable">{{ t('version.reviewUnavailable') }}</p>
+                <a
+                  class="inline-block font-medium underline underline-offset-2"
+                  :href="reviewLink"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ t('version.reviewDetails') }}</a>
+              </div>
               <div v-if="isRD && releaseInfo?.body && !pendingVersion" class="mb-3 text-xs text-gray-600 dark:text-dark-300">
                 <p class="mb-1 font-medium">{{ t('version.releaseNotes') }}</p>
                 <p class="max-h-28 overflow-y-auto whitespace-pre-wrap break-words">{{ releaseInfo.body.slice(0, 3000) }}</p>
@@ -465,7 +488,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import { buildGatewayUrl } from '@/api/url'
@@ -502,10 +525,23 @@ const checkWarning = computed(() => appStore.versionWarning)
 const blockedReason = computed(() => appStore.updateBlockedReason)
 const isRD = computed(() => appStore.releaseChannel === 'rd')
 const pendingVersion = computed(() => appStore.pendingVersion || '')
+const review = computed(() => isAdmin.value ? appStore.releaseReview : null)
+const reviewLink = computed(() => {
+  const url = 'https://github.com/merak824/RecurdreamApi/issues'
+  const id = review.value?.issue
+  return id && Number.isSafeInteger(id) && id > 0 ? url + '/' + id : url
+})
+const reviewReason = computed(() => {
+  if (review.value?.conflicts && review.value.database) return t('version.bothReasons')
+  if (review.value?.conflicts) return t('version.conflictReason')
+  if (review.value?.database) return t('version.databaseReason')
+  return t('version.reviewReason')
+})
 const versionSummary = computed(() => {
   if (pendingVersion.value) return t('version.pending') + ' v' + pendingVersion.value
-  if (isRD.value && latestVersion.value) return t('version.latestVersion') + ' v' + latestVersion.value
   if (checkWarning.value || !currentVersion.value) return t('version.checkIncomplete')
+  if (appStore.noRelease) return t('version.noPackage')
+  if (isRD.value && latestVersion.value) return t('version.latestVersion') + ' v' + latestVersion.value
   if (blockedReason.value) return t('version.checkOnly')
   return t('version.upToDate')
 })
@@ -757,15 +793,54 @@ function handleClickOutside(event: MouseEvent) {
   }
 }
 
-onMounted(() => {
-  if (isAdmin.value) {
-    // Use cached version if available, otherwise fetch
-    appStore.fetchVersion(false)
+// Show the notice once per tab and distinct problem. Keep the badge until the issue closes.
+const noticeKey = 'rd-release-review'
+let lastNotice = ''
+let noticeId = ''
+watch([isAdmin, review, () => appStore.reviewUnavailable, () => appStore.versionLoaded], ([admin, item, unavailable, loaded]) => {
+  if (noticeId && (!admin || !item || unavailable)) {
+    appStore.hideToast(noticeId)
+    noticeId = ''
   }
+  if (!admin || unavailable || !loaded) return
+  const key = item ? [item.issue, item.version, item.conflicts, item.database].join('/') : ''
+  let previous = lastNotice
+  try {
+    previous = sessionStorage.getItem(noticeKey) || ''
+    if (key) sessionStorage.setItem(noticeKey, key)
+    else sessionStorage.removeItem(noticeKey)
+  } catch { /* Keep in-memory deduplication when storage is disabled. */ }
+  lastNotice = key
+  if (item && previous !== key) {
+    if (noticeId) appStore.hideToast(noticeId)
+    noticeId = appStore.showWarning(t('version.reviewToast', { version: item.version, reason: reviewReason.value }), 8000)
+  }
+}, { immediate: true })
+
+function checkWhileVisible() {
+  if (!isAdmin.value || document.hidden || updating.value || rollingBack.value || restarting.value) return
+  void appStore.fetchVersion(false)
+}
+
+onMounted(() => {
+  watch(isAdmin, (admin, _, onCleanup) => {
+    if (!admin) {
+      closeDropdown()
+      return
+    }
+    checkWhileVisible()
+    const versionTimer = setInterval(checkWhileVisible, 15 * 60_000)
+    document.addEventListener('visibilitychange', checkWhileVisible)
+    onCleanup(() => {
+      clearInterval(versionTimer)
+      document.removeEventListener('visibilitychange', checkWhileVisible)
+    })
+  }, { immediate: true })
   document.addEventListener('click', handleClickOutside)
 })
 
 onBeforeUnmount(() => {
+  if (noticeId) appStore.hideToast(noticeId)
   restarting.value = false
   stopRestartPolling?.()
   document.removeEventListener('click', handleClickOutside)

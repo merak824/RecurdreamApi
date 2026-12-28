@@ -55,6 +55,7 @@ type GitHubReleaseClient interface {
 // UpdateService handles software updates
 type UpdateService struct {
 	rd             *rdInstallation
+	review         releaseReviewCache
 	cache          UpdateCache
 	githubClient   GitHubReleaseClient
 	currentVersion string
@@ -71,15 +72,18 @@ func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, versi
 
 // UpdateInfo contains update information
 type UpdateInfo struct {
-	ReleaseFingerprint string `json:"release_fingerprint,omitempty"`
-	PendingVersion     string `json:"pending_version,omitempty"`
-	BackupAvailable    bool   `json:"backup_available,omitempty"`
-	ReleaseChannel     string `json:"release_channel,omitempty"`
-	BlockedReason      string `json:"blocked_reason,omitempty"`
-	CurrentVersion     string `json:"current_version"`
-	LatestVersion      string `json:"latest_version"`
-	TargetVersion      string `json:"target_version,omitempty"`
-	HasUpdate          bool   `json:"has_update"`
+	ReleaseReview      *ReleaseReview `json:"release_review,omitempty"`
+	ReviewUnavailable  bool           `json:"review_unavailable,omitempty"`
+	NoRelease          bool           `json:"no_release,omitempty"`
+	ReleaseFingerprint string         `json:"release_fingerprint,omitempty"`
+	PendingVersion     string         `json:"pending_version,omitempty"`
+	BackupAvailable    bool           `json:"backup_available,omitempty"`
+	ReleaseChannel     string         `json:"release_channel,omitempty"`
+	BlockedReason      string         `json:"blocked_reason,omitempty"`
+	CurrentVersion     string         `json:"current_version"`
+	LatestVersion      string         `json:"latest_version"`
+	TargetVersion      string         `json:"target_version,omitempty"`
+	HasUpdate          bool           `json:"has_update"`
 
 	ReleaseInfo *ReleaseInfo `json:"release_info,omitempty"`
 	Cached      bool         `json:"cached"`

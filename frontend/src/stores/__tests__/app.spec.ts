@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { getPublicSettings } from '@/api/auth'
+import { checkUpdates } from '@/api/admin/system'
 import type { PublicSettings } from '@/types'
 
 function createDeferred<T>() {
@@ -88,6 +89,29 @@ describe('useAppStore', () => {
   afterEach(() => {
     vi.useRealTimers()
     localStorage.clear()
+  })
+
+  it('缓存审核提醒，手动检查和缓存过期都能刷新状态', async () => {
+    const store = useAppStore()
+    const data = { current_version: '0.2.32-rd.1', latest_version: '', has_update: false,
+      build_type: 'release', cached: false, no_release: true }
+    const review = { issue: 1, version: '0.2.33', conflicts: true, database: true }
+    const check = vi.mocked(checkUpdates).mockReset().mockResolvedValueOnce({ ...data, release_review: review })
+      .mockResolvedValueOnce({ ...data, review_unavailable: true }).mockResolvedValue(data)
+    await store.fetchVersion()
+    expect(store.releaseReview).toEqual(review)
+    expect(store.noRelease).toBe(true)
+    expect((await store.fetchVersion())?.release_review).toEqual(review)
+    expect(check).toHaveBeenCalledOnce()
+    await store.fetchVersion(true)
+    expect(store.releaseReview).toBeNull()
+    expect(store.reviewUnavailable).toBe(true)
+    vi.advanceTimersByTime(15 * 60_000)
+    await store.fetchVersion()
+    expect(store.reviewUnavailable).toBe(false)
+    expect(check).toHaveBeenCalledTimes(3)
+    store.clearVersionCache()
+    expect(store.noRelease).toBe(false)
   })
 
   // --- Toast 消息管理 ---

@@ -199,10 +199,11 @@ func (s *UpdateService) checkRD(ctx context.Context, force bool) (*UpdateInfo, e
 	r, cached, err := s.latestRD(ctx, force)
 	info := s.rdInfo(ctx, r)
 	info.Cached = cached
+	info.ReleaseReview, info.ReviewUnavailable = s.releaseReview(ctx, force)
 	if err != nil {
 		info.Warning = "无法读取二开版本，请检查网络和仓库读取权限"
 	} else if r.Version == "" {
-		info.Warning = "暂无适用于当前服务器的二开安装包"
+		info.NoRelease = true
 	}
 	return info, nil
 }

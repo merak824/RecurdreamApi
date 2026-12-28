@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { reactive } from 'vue'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, reactive } from 'vue'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { ReleaseReview } from '@/api/admin/system'
 import VersionBadge from '../VersionBadge.vue'
 
 const api = vi.hoisted(() => ({
@@ -8,13 +9,17 @@ const api = vi.hoisted(() => ({
   rollback: vi.fn(), getRollbackVersions: vi.fn()
 }))
 vi.mock('@/api/admin/system', () => api)
-vi.mock('@/stores', () => ({ useAppStore: () => store, useAuthStore: () => ({ isAdmin: true }) }))
+vi.mock('@/stores', () => ({ useAppStore: () => store, useAuthStore: () => auth }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copied: false, copyToClipboard: vi.fn() }) }))
 enableAutoUnmount(afterEach)
 
 const target = '0.2.33-rd.1'
+const auth = reactive({ isAdmin: true })
+const review = { issue: 1, version: '0.2.33', conflicts: true, database: true }
 const store = reactive({
+  releaseReview: null as ReleaseReview | null, versionLoaded: true, noRelease: false,
+  reviewUnavailable: false, showWarning: vi.fn(), hideToast: vi.fn(),
   currentVersion: '0.2.32-rd.2', latestVersion: target, releaseChannel: 'rd',
   releaseFingerprint: 'assets', pendingVersion: '', hasUpdate: true, buildType: 'release',
   backupAvailable: false, fetchVersion: vi.fn(), showSuccess: vi.fn(),
@@ -38,7 +43,11 @@ async function open() {
 beforeEach(() => {
   vi.useFakeTimers()
   vi.resetAllMocks()
-  Object.assign(store, { pendingVersion: '', hasUpdate: true, backupAvailable: false })
+  store.showWarning.mockReturnValue('review-notice')
+  auth.isAdmin = true
+  sessionStorage.clear()
+  Object.assign(store, { pendingVersion: '', hasUpdate: true, backupAvailable: false,
+    releaseReview: null, reviewUnavailable: false, latestVersion: target, noRelease: false })
   vi.stubGlobal('fetch', health.mockImplementation(() => new Response('{"status":"ok"}', {
     headers: { 'X-Sub2API-Boot-ID': 'new' }
   })))
@@ -50,6 +59,112 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('notifies before opening the menu, links to the issue and clears on resolution', async () => {
+  Object.assign(store, { hasUpdate: false, latestVersion: '', noRelease: true })
+  const wrapper = mount(VersionBadge)
+  store.releaseReview = { ...review }
+  await nextTick()
+  expect(store.showWarning).toHaveBeenCalledOnce()
+  expect(wrapper.get('button').text()).toContain('version.conflictBadge')
+  await wrapper.get('button').trigger('click')
+  expect(wrapper.text()).toContain('version.noPackage')
+  expect(wrapper.text()).toContain('version.bothReasons')
+  expect(wrapper.text()).not.toContain('version.checkIncomplete')
+  expect(wrapper.text()).not.toContain('version.updateNow')
+  expect(wrapper.get('a').attributes('href')).toBe('https://github.com/merak824/RecurdreamApi/issues/1')
+  store.releaseReview = { ...review }
+  await nextTick()
+  expect(store.showWarning).toHaveBeenCalledOnce()
+  store.releaseReview = null
+  await nextTick()
+  expect(store.hideToast).toHaveBeenCalledWith('review-notice')
+  expect(wrapper.text()).not.toContain('version.conflictBadge')
+  expect(wrapper.find('a').exists()).toBe(false)
+  store.releaseReview = { ...review, conflicts: false }
+  await nextTick()
+  expect(store.showWarning).toHaveBeenCalledTimes(2)
+  expect(wrapper.text()).toContain('version.reviewBadge')
+  expect(wrapper.text()).toContain('version.databaseReason')
+  expect(wrapper.text()).not.toContain('version.conflictReason')
+})
+
+it('deduplicates across remounts and notifies again after resolution', async () => {
+  store.releaseReview = { ...review, database: false }
+  const { wrapper } = await open()
+  expect(wrapper.text()).toContain('version.conflictReason')
+  wrapper.unmount()
+  mount(VersionBadge)
+  expect(store.showWarning).toHaveBeenCalledOnce()
+  store.releaseReview = null
+  await nextTick()
+  store.releaseReview = { ...review, database: false }
+  await nextTick()
+  expect(store.showWarning).toHaveBeenCalledTimes(2)
+})
+
+it('keeps verified packages usable if issue status is unavailable', async () => {
+  Object.assign(store, { releaseReview: { ...review, version: '0.2.34' }, reviewUnavailable: true })
+  const { wrapper } = await open()
+  expect(wrapper.text()).toContain('version.reviewUnavailable')
+  expect(wrapper.text()).toContain('version.unknownBadge')
+  expect(wrapper.text()).toContain('version.lastPaused')
+  expect(wrapper.text()).not.toContain('version.conflictBadge')
+  expect(wrapper.text()).toContain('version.updateNow')
+  expect(store.showWarning).not.toHaveBeenCalled()
+})
+
+it('links to Issues if the first status check failed without a prior review', async () => {
+  store.reviewUnavailable = true
+  const { wrapper } = await open()
+  expect(wrapper.get('a').attributes('href')).toBe('https://github.com/merak824/RecurdreamApi/issues')
+  expect(wrapper.text()).not.toContain('version.releasePaused')
+  expect(store.showWarning).not.toHaveBeenCalled()
+})
+
+it('starts checks on admin login and hides the reminder on logout', async () => {
+  auth.isAdmin = false
+  store.releaseReview = review
+  const wrapper = mount(VersionBadge)
+  auth.isAdmin = true
+  await nextTick()
+  expect(store.fetchVersion).toHaveBeenCalledOnce()
+  expect(store.showWarning).toHaveBeenCalledWith('version.reviewToast', 8000)
+  await wrapper.get('button').trigger('click')
+  auth.isAdmin = false
+  await nextTick()
+  expect(store.hideToast).toHaveBeenCalledWith('review-notice')
+  expect(wrapper.find('a').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(store.fetchVersion).toHaveBeenCalledOnce()
+})
+
+it('never checks for or reveals review details to a non-admin', async () => {
+  auth.isAdmin = false
+  store.releaseReview = review
+  const wrapper = mount(VersionBadge, { props: { version: '0.2.32-rd.1' } })
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(wrapper.text()).toBe('v0.2.32-rd.1')
+  expect(store.fetchVersion).not.toHaveBeenCalled()
+  expect(store.showWarning).not.toHaveBeenCalled()
+})
+
+it('periodically checks only visible administrator tabs and stops on unmount', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const wrapper = mount(VersionBadge)
+  expect(store.fetchVersion).toHaveBeenCalledOnce()
+  hidden.mockReturnValue(true)
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(store.fetchVersion).toHaveBeenCalledOnce()
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(store.fetchVersion).toHaveBeenCalledTimes(3)
+  wrapper.unmount()
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
+  expect(store.fetchVersion).toHaveBeenCalledTimes(3)
+  hidden.mockRestore()
 })
 
 it('installs the displayed release, then requires both health and the actual target version', async () => {

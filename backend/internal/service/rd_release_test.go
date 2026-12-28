@@ -68,6 +68,64 @@ func rdTestSetup(t *testing.T) (*UpdateService, *rdTestClient) {
 	return svc, c
 }
 
+type rdReviewTestClient struct {
+	*rdTestClient
+	review *ReleaseReview
+	err    error
+	calls  int
+}
+
+func (c *rdReviewTestClient) FetchReleaseReview(context.Context) (*ReleaseReview, error) {
+	c.calls++
+	return c.review, c.err
+}
+
+func TestRDReviewSeparateFromInstallableVersions(t *testing.T) {
+	svc, client := rdTestSetup(t)
+	c := &rdReviewTestClient{rdTestClient: client, review: &ReleaseReview{
+		Issue: 1, Version: "0.2.33", Conflicts: true, Database: true,
+	}}
+	svc.githubClient = c
+	check := func(force bool) *UpdateInfo {
+		info, err := svc.CheckUpdate(context.Background(), force)
+		require.NoError(t, err)
+		return info
+	}
+	info := check(false)
+	require.Equal(t, c.review, info.ReleaseReview)
+	require.Empty(t, info.Warning)
+	require.True(t, info.NoRelease)
+	require.False(t, info.HasUpdate)
+	require.Empty(t, info.TargetVersion)
+	require.Empty(t, info.ReleaseFingerprint)
+	require.NotNil(t, check(false).ReleaseReview)
+	require.Equal(t, 1, c.calls)
+	c.recentReleases = []*GitHubRelease{rdTestRelease("0.2.32-rd.3", 1)}
+	info = check(true)
+	require.NotNil(t, info.ReleaseReview)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, "0.2.32-rd.3", info.TargetVersion)
+	c.err = errors.New("issues unavailable")
+	info = check(true)
+	require.True(t, info.ReviewUnavailable)
+	require.NotNil(t, info.ReleaseReview)
+	require.NotEmpty(t, info.ReleaseFingerprint)
+	require.Empty(t, info.Warning)
+	c.err, c.review = nil, nil
+	require.True(t, check(false).ReviewUnavailable)
+	require.Equal(t, 3, c.calls)
+	info = check(true)
+	require.Nil(t, info.ReleaseReview)
+	require.False(t, info.ReviewUnavailable)
+	c.recentErr = errors.New("release list unavailable")
+	c.review = &ReleaseReview{Issue: 2, Version: "0.2.34", Database: true}
+	info = check(true)
+	require.Equal(t, c.review, info.ReleaseReview)
+	require.False(t, info.ReviewUnavailable)
+	require.False(t, info.NoRelease)
+	require.NotEmpty(t, info.Warning)
+}
+
 func TestRDReadyReleasesOnly(t *testing.T) {
 	svc, c := rdTestSetup(t)
 	ctx := context.Background()

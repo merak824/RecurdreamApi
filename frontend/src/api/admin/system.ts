@@ -11,6 +11,13 @@ export interface ReleaseInfo {
   html_url: string
 }
 
+export interface ReleaseReview {
+  issue: number
+  version: string
+  conflicts: boolean
+  database: boolean
+}
+
 export interface VersionInfo {
   current_version: string
   latest_version: string
@@ -18,6 +25,9 @@ export interface VersionInfo {
   release_info?: ReleaseInfo
   cached: boolean
   warning?: string
+  release_review?: ReleaseReview
+  review_unavailable?: boolean
+  no_release?: boolean
   blocked_reason?: string
   build_type: string // "source" for manual builds, "release" for CI builds
   target_version?: string
