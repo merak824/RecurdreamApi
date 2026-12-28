@@ -65,7 +65,9 @@ func main() {
 		var diff int
 		must(db.QueryRowContext(ctx, incompatible).Scan(&diff))
 		if diff != 0 {
-			log.Fatalf("%d potentially incompatible schema changes", diff)
+			// Only confirmed incompatibilities pause retries. Other errors remain retryable.
+			log.Printf("%d potentially incompatible schema changes", diff)
+			os.Exit(42)
 		}
 	default:
 		log.Fatal("unknown migration stage")

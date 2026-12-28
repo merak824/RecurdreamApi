@@ -18,6 +18,21 @@ CANDIDATE = "refs/heads/rd-candidate"
 BASE = r"(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})"
 RD = BASE + r"-rd\.[1-9]\d{0,8}"
 SQL = "backend/migrations"
+# The first systemd binary was installed before any rd/v* tag existed.
+FIRST_BASELINE = "f9a00d2935ea86ac83369286f6583a3dd5f9296c"
+# Only reviewed additions, keyed by full path and the SHA-256 of the Git blob contents.
+# Record the compatibility evidence in the reviewing PR. Never approve edits/deletions here.
+REVIEWED_ADDITIONS = {}
+MARKER = "<!-- rd-release-review:v1 "
+BOT = "github-actions[bot]"
+REPORT_LIMIT = 80
+
+
+class ReviewRequired(RuntimeError):
+    def __init__(self, conflicts, migrations):
+        self.report = {"conflicts": conflicts, "migrations": migrations}
+        super().__init__("Merge stopped. Review changed or potentially incompatible files: "
+                         + repr(self.report))
 
 
 def require(condition, message):
@@ -42,10 +57,10 @@ def ancestor(a, b):
     return rc == 0
 
 
-def api(path, **body):
+def api(path, *, method="POST", **body):
     cmd = ["gh", "api", "repos/" + REPO + "/" + path]
     if body:
-        cmd += ["--method", "POST", "--input", "-"]
+        cmd += ["--method", method, "--input", "-"]
     return json.loads(subprocess.check_output(cmd, input=json.dumps(body).encode() if body else None))
 
 
@@ -76,49 +91,74 @@ def upstream():
     return tag[1:], sha
 
 
-def merge(sha):
+def diff_fields(*args):
+    raw = subprocess.check_output(["git", "diff", "-z", *args])
+    return [name.decode("utf-8", errors="replace") for name in raw.split(b"\0") if name]
+
+
+def merge(sha, baseline):
     if ancestor(sha, "HEAD"):
         return
     result = subprocess.run(["git", "merge", "--no-ff", "--no-commit", sha])
-    if result.returncode:
-        conflicts = git("diff", "--name-only", "--diff-filter=U").splitlines()
-        if conflicts != [VERSION]:
-            subprocess.run(["git", "merge", "--abort"], check=False)
-            raise RuntimeError("Merge stopped. Review conflicts in " + repr(conflicts))
+    conflicts = diff_fields("--name-only", "--diff-filter=U")
+    if result.returncode != 0 and not (result.returncode == 1 and conflicts and ref("MERGE_HEAD")):
+        result.check_returncode()  # Git/infrastructure errors must not be memoized as conflicts.
+    if VERSION in conflicts:
         git("restore", "--source=HEAD", "--staged", "--worktree", "--", VERSION)
-    # Upstream release automation must never replace main's trusted workflows.
+    # Apply only the two existing policies even when several files conflict together.
     git("restore", "--source=" + MAIN, "--staged", "--worktree", "--", ".github/workflows")
+    remaining = diff_fields("--name-only", "--diff-filter=U")
+    if remaining:
+        try:
+            # The index already contains cleanly merged migrations, even on a code conflict.
+            raise ReviewRequired(remaining, migration_risks(baseline, None))
+        finally:
+            git("merge", "--abort")
     git("commit", "-m", "Merge " + sha + " into " + BRANCH)
 
 
-def check_migrations(old, new):
-    changes = git("diff", "--no-renames", "--name-status", old, new, "--", SQL + "/*.sql")
+def migration_risks(old, new):
+    revisions = [old, new] if new else ["--cached", old]
+    changes = diff_fields("--no-renames", "--name-status", *revisions, "--", SQL + "/*.sql")
+    risks = {}
     # The runner keys migrations by full filename. Fork and upstream sequence numbers overlap.
-    for entry in changes.splitlines():
-        action, name = entry.split("\t", 1)
-        require(action == "A", "Review changed or removed migration " + name)
-        sql = git("show", new + ":" + name)
-        sql = re.sub(r"(?m)^\s*--.*$", "", sql)
-        require(not re.search(r"\b(?:DROP|TRUNCATE|DELETE|RENAME|ALTER\s+COLUMN|SET\s+NOT\s+NULL)\b",
-                              sql, re.IGNORECASE), "Review potentially incompatible SQL in " + name)
+    for action, name in zip(changes[::2], changes[1::2], strict=True):
+        if action != "A":
+            risks[name] = "已变更、删除或存在冲突"
+            continue
+        content = subprocess.check_output(["git", "show", (new or "") + ":" + name])
+        sql = re.sub(r"(?m)^\s*--.*$", "", content.decode("utf-8"))
+        match = re.search(r"\b(?:DROP|TRUNCATE|DELETE|RENAME|ALTER\s+COLUMN|SET\s+NOT\s+NULL)\b",
+                          sql, re.IGNORECASE)
+        if match and REVIEWED_ADDITIONS.get(name) != hashlib.sha256(content).hexdigest():
+            risks[name] = " ".join(match[0].upper().split())
+    return risks
 
 
-def plan(base, upstream_sha, items, bundle):
+def check_migrations(old, new):
+    risks = migration_risks(old, new)
+    if risks:
+        raise ReviewRequired([], risks)
+
+
+def plan(base, upstream_sha, items, bundle, initial_baseline=None):
     main, tip = ref(MAIN), ref(TIP)
     previous = latest(items)
     previous_sha = ref("refs/tags/rd/v" + previous) if previous else ""
     if previous:
         # A repository can automatically delete release/rd after the sync PR is merged.
         require(previous_sha and ancestor(previous_sha, tip or main), "Missing or divergent RD history")
+    baseline = previous_sha or initial_baseline or main
+    require(ancestor(baseline, tip or main), "Missing baseline for installed RD version")
     main_v = git("show", main + ":" + VERSION)
     floor = max([v for v in (previous, main_v) if v], key=version_key)
     base_key = tuple(map(int, base.split(".")))
     require(base_key >= version_key(floor)[:3], "Refusing to downgrade the upstream base")
     start = tip or main
     git("checkout", "--detach", start)
-    merge(main)
-    merge(upstream_sha)
-    result = {"main": main, "tip": tip, "previous": previous, "baseline": previous_sha or main,
+    merge(main, baseline)
+    merge(upstream_sha, baseline)
+    result = {"main": main, "tip": tip, "previous": previous, "baseline": baseline,
               "base": base, "build": "false", "sync": "false"}
     if (previous and base_key == version_key(previous)[:3] and
             not git("diff", "--name-only", previous_sha, "HEAD", "--", ".", ":(exclude)" + VERSION)):
@@ -145,6 +185,104 @@ def plan(base, upstream_sha, items, bundle):
     git("bundle", "create", str(bundle), *args)
     result.update(build="true", sync="true", sha=sha, version=version)
     return result
+
+
+def open_review():
+    page = 1
+    while True:
+        issues = api("issues?state=open&creator=github-actions%5Bbot%5D&per_page=100&page=" + str(page))
+        for issue in issues:
+            if ("pull_request" not in issue and issue["user"]["login"] == BOT
+                    and (issue.get("body") or "").startswith(MARKER)):
+                return issue
+        if len(issues) < 100:
+            return None
+        page += 1
+
+
+def summary(message):
+    print(message)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+            print(message, file=output)
+
+
+def prepare(base, upstream_sha, items, bundle, *, retry, initial_baseline=FIRST_BASELINE):
+    previous = latest(items)
+    baseline = ref("refs/tags/rd/v" + previous) if previous else initial_baseline
+    inputs = [base, upstream_sha, ref(MAIN), ref(TIP), previous, baseline]
+    key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    issue = open_review()
+    result = {"base": base, "key": key, "review": "true" if issue else "false",
+              "build": "false", "sync": "false"}
+    if not retry and issue and issue["body"].startswith(MARKER + key + " -->"):
+        number = issue["number"]
+        summary(f"上游 v{base} 及源码未变，继续暂停发布。"
+                f"[查看待处理事项 #{number}](https://github.com/{REPO}/issues/{number})")
+        return dict(result, paused="true")
+    try:
+        return {**result, **plan(base, upstream_sha, items, bundle, initial_baseline)}
+    except ReviewRequired as exc:
+        print("::warning::合并或数据库兼容性需要审核，已暂停发布。")
+        conflicts, migrations = exc.report["conflicts"], exc.report["migrations"]
+        # Bound the job output before passing it through the review job's environment.
+        report = {"conflicts": [display_path(path) for path in conflicts[:REPORT_LIMIT]],
+                  "migrations": {display_path(path): reason
+                                 for path, reason in list(migrations.items())[:REPORT_LIMIT]}}
+        if max(len(conflicts), len(migrations)) > REPORT_LIMIT:
+            report["truncated"] = True
+        return dict(result, paused="true", report=json.dumps(report, ensure_ascii=False, separators=(",", ":")))
+
+
+def display_path(name):
+    # Only show paths, never SQL/source text, Markdown mentions or workflow commands.
+    return re.sub(r"[^\w./ -]", "?", name).encode("utf-8")[:300].decode("utf-8", errors="ignore")
+
+
+def review_content(base, key, report, run):
+    lines = [MARKER + key + " -->", "", f"上游 **v{base}** 的二开发布已暂停。线上程序未变更。",
+             "", f"[查看发布检查]({run})"]
+    conflicts, migrations = report["conflicts"], report["migrations"]
+    if conflicts:
+        lines += ["", f"### 待人工合并的文件（列出 {len(conflicts)} 项）"]
+        lines += [f"- `{display_path(path)}`" for path in conflicts]
+    if migrations or report.get("schema"):
+        lines += ["", "### 数据库兼容性待审核"]
+        lines += [f"- `{display_path(path)}` — {reason}" for path, reason in migrations.items()]
+        if report.get("schema"):
+            lines += ["- 临时 PostgreSQL 实测发现表结构与旧版不兼容，详见迁移检查。"]
+        lines += ["", "核对旧版读写、存量数据和回退。修改不兼容的迁移方案，"
+                  "仅对已确认兼容的新增脚本按内容摘要单独审核。"]
+    if report.get("truncated"):
+        lines += ["", f"每类最多展示 {REPORT_LIMIT} 项，完整列表请在本地复核。"]
+    lines += ["", "### 恢复发布", "", "1. 在独立分支处理冲突并审查，保留二开功能和主分支工作流。",
+              "2. 合入 `main` 后自动重试。原样复查可在 Actions 中手动运行 Recurdream Linux release。",
+              "3. 发布成功或确认已有相同正式包后自动关闭。关闭此 Issue 不会绕过审核或安装程序。",
+              "", "[发布与恢复说明](https://github.com/" + REPO + "/blob/main/deploy/RD_RELEASE_CN.md)"]
+    return f"[RD 发布暂停] 上游 v{base} 需要人工审核", "\n".join(lines)
+
+
+def update_review(env):
+    base, key = env["RD_BASE"], env["RD_KEY"]
+    require(re.fullmatch(BASE, base) and re.fullmatch("[0-9a-f]{64}", key), "Invalid review metadata")
+    if api("git/ref/heads/main")["object"]["sha"] != env["GITHUB_SHA"]:
+        summary("main 已更新，交由最新一轮检查处理。")
+        return
+    issue = open_review()
+    run = "https://github.com/" + REPO + "/actions/runs/" + env["GITHUB_RUN_ID"]
+    if env.get("RD_REPORT") or env.get("RD_SCHEMA") == "true":
+        report = (json.loads(env["RD_REPORT"]) if env.get("RD_REPORT") else
+                  {"conflicts": [], "migrations": {}, "schema": True})
+        title, body = review_content(base, key, report, run)
+        if not issue:
+            issue = api("issues", title=title, body=body)
+        elif not issue["body"].startswith(MARKER + key + " -->"):
+            api("issues/" + str(issue["number"]), method="PATCH", title=title, body=body)
+        summary(f"[发布暂停，查看审核单 #{issue['number']}](https://github.com/{REPO}/issues/{issue['number']})")
+    elif env.get("RD_RESOLVED") == "true" and issue:
+        api("issues/" + str(issue["number"]), method="PATCH", state="closed", state_reason="completed",
+            body=issue["body"] + f"\n\n已恢复发布或确认已有相同正式包。[查看结果]({run})")
+        summary(f"已关闭发布审核单 #{issue['number']}。")
 
 
 def digest(path):
@@ -247,10 +385,13 @@ if __name__ == "__main__":
         require(ref(MAIN) == os.environ["GITHUB_SHA"], "Stale main checkout")
         git("config", "user.name", "github-actions[bot]")
         git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-        result = plan(*upstream(), releases(), Path(sys.argv[2]))
+        result = prepare(*upstream(), releases(), Path(sys.argv[2]),
+                         retry=os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             for key, value in result.items():
                 print(f"{key}={value}", file=output)
+    elif action == "review":
+        update_review(os.environ)
     elif action == "publish":
         publish(os.environ)
     elif action == "sync":

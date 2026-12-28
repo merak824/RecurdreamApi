@@ -19,7 +19,14 @@ jobs:
     if: github.repository == 'merak824/RecurdreamApi' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
     outputs:
+      key: ${{ steps.plan.outputs.key }}
+      review: ${{ steps.plan.outputs.review }}
+      paused: ${{ steps.plan.outputs.paused }}
+      report: ${{ steps.plan.outputs.report }}
       build: ${{ steps.plan.outputs.build }}
       sync: ${{ steps.plan.outputs.sync }}
       main: ${{ steps.plan.outputs.main }}
@@ -56,6 +63,8 @@ jobs:
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      schema: ${{ steps.migrate.outputs.schema }}
     services:
       postgres:
         image: postgres:16
@@ -114,16 +123,24 @@ jobs:
         working-directory: backend
         run: go test -mod=readonly -tags=unit -count=1 -timeout=15m ./...
       - name: Migrate previous → candidate → previous on disposable PostgreSQL
+        id: migrate
         run: |
           for root in "$RUNNER_TEMP/old" "$GITHUB_WORKSPACE"; do
             mkdir -p "$root/backend/cmd/rd-migrations"
             cp "$RUNNER_TEMP/rd_migrations.go" "$root/backend/cmd/rd-migrations/main.go"
             (cd "$root/backend" && go build -mod=readonly -o "$root/rd-migrate" ./cmd/rd-migrations)
           done
-          "$RUNNER_TEMP/old/rd-migrate" baseline
-          ./rd-migrate upgrade
-          "$RUNNER_TEMP/old/rd-migrate" rollback
-          ./rd-migrate fresh
+          run_migration() {
+            "$@" || {
+              status=$?
+              if [ "$status" = 42 ]; then echo 'schema=true' >> "$GITHUB_OUTPUT"; fi
+              exit "$status"
+            }
+          }
+          run_migration "$RUNNER_TEMP/old/rd-migrate" baseline
+          run_migration ./rd-migrate upgrade
+          run_migration "$RUNNER_TEMP/old/rd-migrate" rollback
+          run_migration ./rd-migrate fresh
       - name: Package and verify Linux binaries
         working-directory: backend
         env:
@@ -189,6 +206,34 @@ jobs:
         run: |
           git fetch "$RUNNER_TEMP/rd.bundle" refs/heads/rd-candidate:refs/heads/rd-candidate
           python3 .github/release-tools/rd_release.py publish
+
+  review:
+    name: Track release review
+    needs: [prepare, build, publish]
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.report != '' || needs.build.outputs.schema == 'true' ||
+       (needs.prepare.outputs.review == 'true' && needs.prepare.outputs.paused != 'true' &&
+        (needs.publish.result == 'success' || needs.prepare.outputs.build == 'false')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record the block or close the resolved issue from trusted main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RD_BASE: ${{ needs.prepare.outputs.base }}
+          RD_KEY: ${{ needs.prepare.outputs.key }}
+          RD_REPORT: ${{ needs.prepare.outputs.report }}
+          RD_SCHEMA: ${{ needs.build.outputs.schema }}
+          RD_RESOLVED: ${{ needs.prepare.outputs.paused != 'true' && (needs.publish.result == 'success' || needs.prepare.outputs.build == 'false') }}
+        run: python3 .github/release-tools/rd_release.py review
 
   sync:
     needs: [prepare, publish]
