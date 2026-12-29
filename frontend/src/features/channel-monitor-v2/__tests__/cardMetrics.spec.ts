@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MonitorCoverage, MonitorMatrixBucket, MonitorMetric } from '@/api/channelMonitorV2'
-import { alignedBuckets, cardMetrics } from '../cardMetrics'
+import { alignedBuckets, cardMetrics, effectiveProbeStatus, probeState } from '../cardMetrics'
 import { monitorBucketStarts } from '../monitorBuckets'
 
 const health = { overall: 'warning', ttft: 'critical', error_rate: 'healthy', minimum_sample: 50 } as const
@@ -35,5 +35,23 @@ describe('passive monitor cards', () => {
     expect(aligned[0]).toBe(buckets[1])
     expect(aligned[1]).toBeUndefined()
     expect(aligned[17]).toBe(buckets[0])
+  })
+})
+
+describe('active probe status display threshold', () => {
+  it('shows successful probes below 10 seconds as operational, including legacy degraded history', () => {
+    expect(effectiveProbeStatus('degraded', 6600)).toBe('operational')
+    expect(probeState('degraded', 6600)).toBe('healthy')
+  })
+
+  it('shows successful probes at or above 10 seconds as degraded', () => {
+    expect(effectiveProbeStatus('operational', 10_000)).toBe('degraded')
+    expect(probeState('operational', 10_000)).toBe('warning')
+  })
+
+  it('preserves explicit failures and degraded statuses without latency data', () => {
+    expect(effectiveProbeStatus('failed', 6600)).toBe('failed')
+    expect(effectiveProbeStatus('error', 6600)).toBe('error')
+    expect(effectiveProbeStatus('degraded', null)).toBe('degraded')
   })
 })

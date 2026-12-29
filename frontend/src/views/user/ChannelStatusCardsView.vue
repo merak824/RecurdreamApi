@@ -156,7 +156,7 @@ const items = computed(() => isV1Mode.value ? v1Items.value : result.value?.matr
 const health = computed(() => {
   const counts: Record<HealthState, number> = { healthy: 0, warning: 0, critical: 0, unknown: 0 }
   for (const row of items.value) {
-    const state = 'provider' in row ? probeState(row.stale ? '' : row.primary_status)
+    const state = 'provider' in row ? probeState(row.stale ? '' : row.primary_status, row.primary_latency_ms)
       : !coverage.value?.stale && row.buckets.length ? cardMetrics(row.metrics, row.health).status : 'unknown'
     counts[state]++
   }
