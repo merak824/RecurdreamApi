@@ -2,8 +2,8 @@
   <ChannelHealthCard
     :platform="item.provider" :name="item.name"
     :detail="rate != null ? t('channelMonitorV2.cards.rate', { rate }) : t('channelMonitorV2.cards.rateUnavailable')"
-    :badge="groupName || item.group_name" :status="item.stale ? 'unknown' : probeState(item.primary_status)"
-    :status-label="item.stale ? t('channelMonitorV2.cards.expired') : item.primary_status ? statusLabel(item.primary_status) : undefined"
+    :badge="groupName || item.group_name" :status="item.stale ? 'unknown' : probeState(item.primary_status, item.primary_latency_ms)"
+    :status-label="item.stale ? t('channelMonitorV2.cards.expired') : statusLabel(effectiveProbeStatus(item.primary_status, item.primary_latency_ms))"
     :readings="readings" :history="history"
     :history-label="history.length ? t('channelMonitorV2.cards.checks', { count: history.length }) : t('channelMonitorV2.cards.noProbeHistory')"
     :history-end="history.length ? history[history.length - 1].time : ''"
@@ -20,7 +20,7 @@ import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorQuotaView from '@/components/common/MonitorQuotaView.vue'
 import { isChannelMonitorQuotaVisible } from '@/utils/featureFlags'
 import ChannelHealthCard from './ChannelHealthCard.vue'
-import { availabilityState, probeState } from './cardMetrics'
+import { availabilityState, effectiveProbeStatus, probeState } from './cardMetrics'
 import { formatMonitorMs } from './monitorFormat'
 
 const props = defineProps<{ item: UserMonitorView; groupName?: string; rate?: number }>()
@@ -51,8 +51,8 @@ const history = computed(() => {
     start: point.checked_at,
     tick: Number.isFinite(Date.parse(point.checked_at)) ? clock.format(Date.parse(point.checked_at)) : '—',
     time: Number.isFinite(Date.parse(point.checked_at)) ? formatter.format(Date.parse(point.checked_at)) : '—',
-    status: probeState(point.status),
-    label: statusLabel(point.status),
+    status: probeState(point.status, point.latency_ms),
+    label: statusLabel(effectiveProbeStatus(point.status, point.latency_ms)),
     details: [
       `${t('monitorCommon.endpointPing')} ${latency(point.ping_latency_ms)}`,
       `${t('monitorCommon.dialogLatency')} ${latency(point.latency_ms)}`,
