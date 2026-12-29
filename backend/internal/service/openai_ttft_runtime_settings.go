@@ -212,7 +212,11 @@ func storeOpenAITTFTRuntimeSettings(settings openAITTFTRuntimeSettings, ttl time
 }
 
 func resetOpenAITTFTRuntimeSettingsCacheForTest() {
+	// Runtime settings refresh runs asynchronously. Wait for it to finish before
+	// resetting the cache so tests do not replace singleflight state while it is
+	// in use, or let an older refresh repopulate the cache after the reset.
+	for openAITTFTRuntimeSettingsRefreshRunning.Load() {
+		time.Sleep(time.Millisecond)
+	}
 	openAITTFTRuntimeSettingsCache = atomic.Value{}
-	openAITTFTRuntimeSettingsSF = singleflight.Group{}
-	openAITTFTRuntimeSettingsRefreshRunning.Store(false)
 }
